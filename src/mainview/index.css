@@ -6,6 +6,37 @@
 @import "./tokens.css";
 @import "./base.css" layer(base);
 
+:root {
+	--titlebar-inset: 0px;
+}
+
+:root[data-titlebar="inset"] {
+	--titlebar-inset: 28px;
+}
+
+:root[data-titlebar="inset"] body {
+	padding-top: var(--titlebar-inset);
+}
+
+.app-screen {
+	min-height: calc(100vh - var(--titlebar-inset));
+}
+
+.titlebar-drag {
+	display: none;
+}
+
+:root[data-titlebar="inset"] .titlebar-drag {
+	position: fixed;
+	inset: 0 0 auto;
+	display: block;
+	height: var(--titlebar-inset);
+	z-index: var(--z-sticky);
+	background: var(--color-paper);
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
 @theme inline {
 	--color-paper: var(--color-paper);
 	--color-paper-2: var(--color-paper-2);

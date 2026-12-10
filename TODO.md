@@ -11,6 +11,8 @@ Deferred from v1, in rough priority order.
 
 ## Electrobun
 
+- The macOS File menu only closes the window. Add Add Repository…, Refresh, and
+  Fetch All as menu actions by sending them from Bun to the webview.
 - Add signing and notarization configuration when releases matter; `build.mac.codesign` and `build.mac.notarize` are off. Until then, macOS downloads need `xattr -cr "/Applications/Gitnoculars.app"` before Gatekeeper lets them open.
 - The release workflow ships macOS arm64 and Windows x64 only. Linux and macOS Intel artifacts are not built yet.
 

@@ -1,4 +1,4 @@
-import { BrowserWindow, Updater, Utils } from "electrobun/main";
+import { ApplicationMenu, BrowserWindow, Updater, Utils } from "electrobun/main";
 import { join } from "node:path";
 import { findGit } from "./git";
 import { createAppRpc } from "./rpc";
@@ -7,6 +7,58 @@ import { RepoStore } from "./store";
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
+const PROJECT_URL = "https://github.com/hydrarguru/gitnoculars";
+
+function installMacMenu() {
+	ApplicationMenu.setApplicationMenu([
+		{
+			label: "Gitnoculars",
+			submenu: [
+				{ role: "about", label: "About Gitnoculars" },
+				{ type: "separator" },
+				{ role: "hide", label: "Hide Gitnoculars" },
+				{ role: "hideOthers" },
+				{ role: "showAll" },
+				{ type: "separator" },
+				{ role: "quit", label: "Quit Gitnoculars" },
+			],
+		},
+		{
+			label: "File",
+			submenu: [{ role: "close", label: "Close Window" }],
+		},
+		{
+			label: "Edit",
+			submenu: [
+				{ role: "undo" },
+				{ role: "redo" },
+				{ type: "separator" },
+				{ role: "cut" },
+				{ role: "copy" },
+				{ role: "paste" },
+				{ role: "selectAll" },
+			],
+		},
+		{
+			label: "Window",
+			submenu: [
+				{ role: "minimize" },
+				{ role: "zoom" },
+				{ type: "separator" },
+				{ role: "bringAllToFront" },
+			],
+		},
+		{
+			label: "Help",
+			submenu: [{ label: "Gitnoculars on GitHub", action: "open-project" }],
+		},
+	]);
+
+	ApplicationMenu.on("application-menu-clicked", (event) => {
+		const data = (event as { data?: { action?: string } }).data;
+		if (data?.action === "open-project") Utils.openExternal(PROJECT_URL);
+	});
+}
 
 async function mainViewUrl(channel: string): Promise<string> {
 	if (channel === "dev") {
@@ -41,9 +93,12 @@ const rpc = createAppRpc({
 	},
 });
 
+if (process.platform === "darwin") installMacMenu();
+
 new BrowserWindow({
 	title: "Gitnoculars",
 	url: await mainViewUrl(channel),
 	rpc,
 	frame: { width: 1120, height: 780, x: 160, y: 120 },
+	...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
 });

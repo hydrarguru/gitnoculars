@@ -342,8 +342,8 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	}
 
 	return (
-		<div className="min-h-screen">
-			<header className="sticky top-0 z-(--z-sticky) border-b border-rule bg-paper">
+		<div className="app-screen">
+			<header className="sticky top-(--titlebar-inset) z-(--z-sticky) border-b border-rule bg-paper">
 				<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-4 gap-y-2 px-6 py-3">
 					<div className="flex items-baseline gap-3">
 						<h1>Gitnoculars</h1>

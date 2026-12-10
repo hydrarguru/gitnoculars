@@ -10,7 +10,7 @@ import { PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from "./ui";
 
 function CenteredPanel({ children }: { children: ReactNode }) {
 	return (
-		<div className="flex min-h-screen items-center justify-center px-6 py-10">
+		<div className="app-screen flex items-center justify-center px-6 py-10">
 			<div className="w-full max-w-lg rounded-card border border-rule bg-paper p-6 shadow-(--shadow-card)">
 				{children}
 			</div>
@@ -86,7 +86,7 @@ function App() {
 		);
 	} else if (environment === null) {
 		content = (
-			<div className="flex min-h-screen items-center justify-center gap-2 px-6 text-sm text-muted">
+			<div className="app-screen flex items-center justify-center gap-2 px-6 text-sm text-muted">
 				<Spinner label="Starting Gitnoculars" />
 				Checking Git…
 			</div>
@@ -130,7 +130,8 @@ function App() {
 	const showUpdate = updateVersion !== null && !updateDismissed;
 
 	return (
-		<div className="min-h-screen bg-paper text-ink">
+		<div className="app-screen bg-paper text-ink">
+			<div className="titlebar-drag" aria-hidden="true" />
 			{showUpdate && (
 				<div role="status" className="border-b border-rule bg-accent-wash">
 					<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2 text-sm">

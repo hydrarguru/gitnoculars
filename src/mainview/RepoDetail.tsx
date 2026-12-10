@@ -269,8 +269,8 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	const files = status?.files ?? [];
 
 	return (
-		<div className="min-h-screen">
-			<header className="sticky top-0 z-(--z-sticky) border-b border-rule bg-paper">
+		<div className="app-screen">
+			<header className="sticky top-(--titlebar-inset) z-(--z-sticky) border-b border-rule bg-paper">
 				<div className="mx-auto max-w-(--container) px-6 py-3">
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
 						<button type="button" className={SECONDARY_BUTTON} onClick={onBack}>

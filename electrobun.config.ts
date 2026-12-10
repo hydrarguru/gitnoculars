@@ -4,7 +4,7 @@ export default {
 	app: {
 		name: "Gitnoculars",
 		identifier: "dev.gitnoculars.app",
-		version: "0.3.0",
+		version: "0.4.0",
 	},
 	release: {
 		baseUrl: "https://github.com/hydrarguru/gitnoculars/releases/latest/download",

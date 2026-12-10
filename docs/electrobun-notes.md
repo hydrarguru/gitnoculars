@@ -84,6 +84,24 @@ need a larger `maxRequestTime` (Gitnoculars sets it per request).
   `GITNOCULARS_EDITOR`, then well-known editor commands on `PATH`, then macOS
   app bundles, and spawns the editor detached from the app.
 
+## Native macOS chrome
+
+`src/bun/index.ts` installs a native application menu on macOS with
+`ApplicationMenu.setApplicationMenu`. The app menu carries `about`, `hide`,
+`hideOthers`, `showAll`, and `quit`; File closes the window; Edit and Window use
+Electrobun's native roles. `role: "about"` maps to
+`orderFrontStandardAboutPanel:` in `libNativeWrapper` and shows the bundle icon,
+name, and version. Menu accelerators are Electron-style strings, and a bare key
+defaults to Command on macOS.
+
+The window uses `titleBarStyle: "hiddenInset"` on Darwin only, which keeps the
+traffic lights while letting the webview draw under the titlebar. The view
+reserves `--titlebar-inset` (28 px), renders a drag strip in that space, and
+reads `window.__electrobunPlatform` before React renders to enable the inset.
+Windows and Linux keep their native titlebar. Menu items that call app commands
+(Add repo, Refresh, Fetch all) are not wired; they need a Bun-to-webview
+message.
+
 ## Updates
 
 Electrobun 2.0.8 ships the updater in the packaged runtime. `release.baseUrl`
