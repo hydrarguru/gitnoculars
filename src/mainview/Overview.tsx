@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppFailure, RepoId, RepoRef, RepoStatus } from "../shared/types";
+import type { AppFailure, OpenTarget, RepoId, RepoRef, RepoStatus } from "../shared/types";
 import { api } from "./api";
 import {
 	aheadBehindLabel,
@@ -35,6 +35,7 @@ interface Row extends RepoSortRow {
 	repo: RepoRef;
 	state: RowState;
 	fetchError?: AppFailure;
+	favourite: boolean;
 }
 
 const STATUS_CONCURRENCY = 3;
@@ -43,6 +44,58 @@ const FOCUS_REFRESH_MIN_MS = 30_000;
 function changeTone(status: RepoStatus): "success" | "warning" | "danger" {
 	if (status.changes.conflicted > 0) return "danger";
 	return status.changes.total > 0 ? "warning" : "success";
+}
+
+const ICON_BUTTON =
+	"inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] text-muted transition-colors duration-(--dur-micro) hover:bg-paper-3 hover:text-ink";
+
+function FavouriteButton({ repo, onToggle }: { repo: RepoRef; onToggle: () => void }) {
+	return (
+		<button
+			type="button"
+			aria-pressed={repo.favourite}
+			aria-label={repo.favourite ? `Unpin ${repo.name}` : `Pin ${repo.name} to the top`}
+			title={repo.favourite ? `Unpin ${repo.name}` : `Pin ${repo.name} to the top`}
+			className={`${ICON_BUTTON} ${repo.favourite ? "text-warning" : ""}`}
+			onClick={(event) => {
+				event.stopPropagation();
+				onToggle();
+			}}
+		>
+			<Icon name="star" filled={repo.favourite} className="size-4" />
+		</button>
+	);
+}
+
+function OpenButtons({ repo, onOpen }: { repo: RepoRef; onOpen: (target: OpenTarget) => void }) {
+	return (
+		<span className="flex shrink-0 items-center gap-0.5">
+			<button
+				type="button"
+				className={ICON_BUTTON}
+				title={`Open ${repo.name} in your editor`}
+				aria-label={`Open ${repo.name} in your editor`}
+				onClick={(event) => {
+					event.stopPropagation();
+					onOpen("editor");
+				}}
+			>
+				<Icon name="editor" className="size-3.5" />
+			</button>
+			<button
+				type="button"
+				className={ICON_BUTTON}
+				title={`Reveal ${repo.name} in the file manager`}
+				aria-label={`Reveal ${repo.name} in the file manager`}
+				onClick={(event) => {
+					event.stopPropagation();
+					onOpen("fileManager");
+				}}
+			>
+				<Icon name="reveal" className="size-3.5" />
+			</button>
+		</span>
+	);
 }
 
 function RowActions({
@@ -204,6 +257,26 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		await refreshAll();
 	}
 
+	async function handleToggleFavourite(repo: RepoRef) {
+		setActionError(null);
+		const updated = await api.setFavourite(repo.id, !repo.favourite);
+		if (!updated.ok) {
+			setActionError(updated.error.message);
+			return;
+		}
+
+		const replace = (list: RepoRef[] | null) =>
+			list === null ? null : list.map((entry) => (entry.id === repo.id ? updated.value : entry));
+		reposRef.current = replace(reposRef.current);
+		setRepos(replace);
+	}
+
+	async function handleOpenRepo(repo: RepoRef, target: OpenTarget) {
+		setActionError(null);
+		const opened = await api.openRepo(repo.id, target);
+		if (!opened.ok) setActionError(opened.error.message);
+	}
+
 	async function handleFetchRepo(repo: RepoRef) {
 		setFetchingRows((previous) => ({ ...previous, [repo.id]: true }));
 		const fetched = await api.fetchRepo(repo.id);
@@ -258,6 +331,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 			name: repo.name,
 			status: state.status,
 			hasError: fetchError !== undefined || state.error !== undefined,
+			favourite: repo.favourite,
 		};
 	});
 	const sortedRows = sortRepos(rows, sortMode);
@@ -441,19 +515,34 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 											className="cursor-pointer border-b border-rule align-top transition-colors duration-(--dur-micro) hover:bg-paper-2"
 										>
 											<td className="min-w-0 px-3 py-3">
-												<button
-													type="button"
-													onClick={(event) => {
-														event.stopPropagation();
-														onOpenRepo(repo);
-													}}
-													className="block max-w-full truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
-												>
-													{repo.name}
-												</button>
-												<p className="truncate font-outlier text-xs text-muted" title={repo.path}>
-													{repo.path}
-												</p>
+												<div className="flex min-w-0 items-center gap-1.5">
+													<FavouriteButton
+														repo={repo}
+														onToggle={() => void handleToggleFavourite(repo)}
+													/>
+													<button
+														type="button"
+														onClick={(event) => {
+															event.stopPropagation();
+															onOpenRepo(repo);
+														}}
+														className="block min-w-0 truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
+													>
+														{repo.name}
+													</button>
+												</div>
+												<div className="mt-0.5 flex min-w-0 items-center gap-1">
+													<p
+														className="min-w-0 flex-1 truncate font-outlier text-xs text-muted"
+														title={repo.path}
+													>
+														{repo.path}
+													</p>
+													<OpenButtons
+														repo={repo}
+														onOpen={(target) => void handleOpenRepo(repo, target)}
+													/>
+												</div>
 												{errorMessage !== undefined && (
 													<p className="mt-1 text-xs break-words text-error">{errorMessage}</p>
 												)}
@@ -529,23 +618,35 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 									className="flex min-w-0 cursor-pointer flex-col gap-3 rounded-card border border-rule bg-paper p-4 shadow-(--shadow-card) transition-[background-color,border-color] duration-(--dur-micro) hover:border-rule-2 hover:bg-paper-2"
 								>
 									<div className="min-w-0">
-										<button
-											type="button"
-											onClick={(event) => {
-												event.stopPropagation();
-												onOpenRepo(repo);
-											}}
-											className="block max-w-full truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
-										>
-											{repo.name}
-										</button>
-										<p
-											className="flex items-center gap-1.5 truncate font-outlier text-xs text-muted"
-											title={repo.path}
-										>
-											<Icon name="folder" className="size-3.5" />
-											<span className="truncate">{repo.path}</span>
-										</p>
+										<div className="flex min-w-0 items-center gap-1.5">
+											<FavouriteButton
+												repo={repo}
+												onToggle={() => void handleToggleFavourite(repo)}
+											/>
+											<button
+												type="button"
+												onClick={(event) => {
+													event.stopPropagation();
+													onOpenRepo(repo);
+												}}
+												className="block min-w-0 truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
+											>
+												{repo.name}
+											</button>
+										</div>
+										<div className="mt-0.5 flex min-w-0 items-center gap-1">
+											<p
+												className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-outlier text-xs text-muted"
+												title={repo.path}
+											>
+												<Icon name="folder" className="size-3.5" />
+												<span className="truncate">{repo.path}</span>
+											</p>
+											<OpenButtons
+												repo={repo}
+												onOpen={(target) => void handleOpenRepo(repo, target)}
+											/>
+										</div>
 									</div>
 
 									<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

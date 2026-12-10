@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppEnvironment, RepoRef } from "../shared/types";
 import { api } from "./api";
+import { Icon } from "./Icon";
 import { Overview } from "./Overview";
 import { RepoDetail } from "./RepoDetail";
 import { Spinner } from "./StatusBadge";
-import { PRIMARY_BUTTON } from "./ui";
+import { PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from "./ui";
 
 function CenteredPanel({ children }: { children: ReactNode }) {
 	return (
@@ -22,6 +23,10 @@ function App() {
 	const [environmentError, setEnvironmentError] = useState<string | null>(null);
 	const [checking, setChecking] = useState(true);
 	const [selectedRepo, setSelectedRepo] = useState<RepoRef | null>(null);
+	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+	const [updateDismissed, setUpdateDismissed] = useState(false);
+	const [applyingUpdate, setApplyingUpdate] = useState(false);
+	const [updateError, setUpdateError] = useState<string | null>(null);
 
 	const checkEnvironment = useCallback(async () => {
 		setChecking(true);
@@ -38,6 +43,27 @@ function App() {
 	useEffect(() => {
 		void checkEnvironment();
 	}, [checkEnvironment]);
+
+	useEffect(() => {
+		if (environment === null || !environment.canUpdate) return;
+
+		let cancelled = false;
+		void api.checkForUpdate().then((result) => {
+			if (cancelled || !result.ok || !result.value.updateReady) return;
+			setUpdateVersion(result.value.version);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [environment]);
+
+	async function handleApplyUpdate() {
+		setApplyingUpdate(true);
+		setUpdateError(null);
+		const result = await api.applyUpdate();
+		setApplyingUpdate(false);
+		if (!result.ok) setUpdateError(result.error.message);
+	}
 
 	let content: ReactNode;
 
@@ -101,7 +127,45 @@ function App() {
 		content = <Overview onOpenRepo={setSelectedRepo} />;
 	}
 
-	return <div className="min-h-screen bg-paper text-ink">{content}</div>;
+	const showUpdate = updateVersion !== null && !updateDismissed;
+
+	return (
+		<div className="min-h-screen bg-paper text-ink">
+			{showUpdate && (
+				<div role="status" className="border-b border-rule bg-accent-wash">
+					<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2 text-sm">
+						<Icon name="download" className="size-4 text-accent" />
+						<p className="min-w-0 flex-1">
+							Gitnoculars {updateVersion} is ready. Restart to finish updating.
+						</p>
+						{updateError !== null && (
+							<p role="alert" className="text-error">
+								{updateError}
+							</p>
+						)}
+						<button
+							type="button"
+							className={SMALL_BUTTON}
+							disabled={applyingUpdate}
+							onClick={() => void handleApplyUpdate()}
+						>
+							{applyingUpdate && <Spinner label="Restarting to update" />}
+							{applyingUpdate ? "Restarting…" : "Restart to update"}
+						</button>
+						<button
+							type="button"
+							className={QUIET_BUTTON}
+							disabled={applyingUpdate}
+							onClick={() => setUpdateDismissed(true)}
+						>
+							Later
+						</button>
+					</div>
+				</div>
+			)}
+			{content}
+		</div>
+	);
 }
 
 export default App;

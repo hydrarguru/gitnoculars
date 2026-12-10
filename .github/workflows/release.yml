@@ -44,11 +44,13 @@ jobs:
       - name: Build DMG
         run: hutch run build
 
-      - name: Upload DMG
+      - name: Upload DMG and update artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" artifacts/*.dmg --clobber
+        run: |
+          test -f "artifacts/stable-macos-arm64-update.json"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" artifacts/* --clobber
 
   windows:
     name: windows installer
@@ -73,7 +75,7 @@ jobs:
       - name: Build installer
         run: hutch run build
 
-      - name: Upload installer
+      - name: Upload installer and update artifacts
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,7 +83,10 @@ jobs:
         run: |
           $installers = @(Get-ChildItem artifacts -Filter "*Setup*.zip")
           if ($installers.Count -eq 0) { throw "No Windows installer archive found in artifacts." }
-          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY $installers.FullName --clobber
+          $manifests = @(Get-ChildItem artifacts -Filter "*-update.json")
+          if ($manifests.Count -eq 0) { throw "No update manifest found in artifacts." }
+          $assets = @(Get-ChildItem artifacts -File | Select-Object -ExpandProperty FullName)
+          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY @assets --clobber
 
   publish:
     name: publish release

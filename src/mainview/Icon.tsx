@@ -10,16 +10,28 @@ const PATHS = {
 	branch:
 		"M5 3v10M5 9.5c0-2 6-1 6-4.5M5 3a1 1 0 1 0 0 .01M5 13a1 1 0 1 0 0 .01M11 5a1 1 0 1 0 0 .01",
 	folder: "M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V11.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z",
+	star: "M8 2.25l1.7 3.45 3.8.55-2.75 2.68.65 3.82L8 10.95l-3.4 1.8.65-3.82L2.5 6.25l3.8-.55z",
+	editor: "M5 5L2.5 8L5 11M11 5l2.5 3L11 11M9 3L7 13",
+	reveal:
+		"M2 5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v4M6 9l2 2 2-2",
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
-export function Icon({ name, className = "size-4" }: { name: IconName; className?: string }) {
+export function Icon({
+	name,
+	className = "size-4",
+	filled = false,
+}: {
+	name: IconName;
+	className?: string;
+	filled?: boolean;
+}) {
 	return (
 		<svg
 			aria-hidden="true"
 			viewBox="0 0 16 16"
-			fill="none"
+			fill={filled ? "currentColor" : "none"}
 			stroke="currentColor"
 			strokeWidth="1.5"
 			strokeLinecap="round"

@@ -7,11 +7,13 @@ import type {
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
+	OpenTarget,
 	RepoId,
 	RepoRef,
 	RepoStatus,
 	Result,
 	SwitchResult,
+	UpdateCheck,
 } from "../shared/types";
 
 const rpc = createRPC<AppRPC["webview"], AppRPC["bun"]>({
@@ -25,6 +27,12 @@ export const api = {
 	pickRepoFolder: (): Promise<Result<string[]>> => rpc.requestProxy.pickRepoFolder({}),
 	addRepo: (path: string): Promise<Result<RepoRef>> => rpc.requestProxy.addRepo({ path }),
 	removeRepo: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.removeRepo({ id }),
+	setFavourite: (id: RepoId, favourite: boolean): Promise<Result<RepoRef>> =>
+		rpc.requestProxy.setFavourite({ id, favourite }),
+	openRepo: (id: RepoId, target: OpenTarget): Promise<Result<void>> =>
+		rpc.requestProxy.openRepo({ id, target }),
+	checkForUpdate: (): Promise<Result<UpdateCheck>> => rpc.requestProxy.checkForUpdate({}),
+	applyUpdate: (): Promise<Result<void>> => rpc.requestProxy.applyUpdate({}),
 	listRepos: (): Promise<Result<RepoRef[]>> => rpc.requestProxy.listRepos({}),
 	getStatus: (id: RepoId): Promise<Result<RepoStatus>> => rpc.requestProxy.getStatus({ id }),
 	fetchRepo: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.fetchRepo({ id }),

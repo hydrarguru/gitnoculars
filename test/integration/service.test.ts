@@ -132,7 +132,7 @@ describe("listRepos and removeRepo", () => {
 		expect(listed.ok).toBe(true);
 		if (!listed.ok) return;
 		expect(listed.value).toEqual([
-			{ id, name: "repo", path: normalizeTopLevel(await realpath(repo)) },
+			{ id, name: "repo", path: normalizeTopLevel(await realpath(repo)), favourite: false },
 		]);
 
 		const removed = await service.removeRepo(id);
@@ -142,6 +142,20 @@ describe("listRepos and removeRepo", () => {
 		const after = await service.listRepos();
 		if (!after.ok) return;
 		expect(after.value).toEqual([]);
+	});
+
+	test("marks a repository as favourite", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const marked = await service.setFavourite(id, true);
+		expect(marked.ok).toBe(true);
+		if (!marked.ok) return;
+		expect(marked.value.favourite).toBe(true);
+
+		const listed = await service.listRepos();
+		expect(listed.ok && listed.value[0]?.favourite).toBe(true);
 	});
 
 	test("reports an unknown repository id", async () => {

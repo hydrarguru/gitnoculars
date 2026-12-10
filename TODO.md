@@ -5,6 +5,9 @@ Deferred from v1, in rough priority order.
 ## Verification gaps
 
 - Two Electrobun paths are still guesses: the Windows "dubious ownership" error and the Linux folder picker. CI launches the app but clicks through neither flow. Record findings in `docs/electrobun-notes.md` once they surface.
+- Editor detection has only run on macOS. Exercise the Windows `PATH` lookup and the Linux desktop-launcher `PATH` before trusting them.
+- The packaged updater has not been run against a real release yet. Tag a release, install the previous build, and confirm it downloads, restarts, and reports the new version.
+- 0.2.0 has no update base URL, so it cannot discover 0.3.0. The first self-updating release needs one manual install.
 
 ## Electrobun
 
@@ -19,12 +22,10 @@ Deferred from v1, in rough priority order.
 - Diff view for untracked files.
 - Authentication UI (git's own credential setup applies).
 - Background polling; refresh happens on focus and by button.
-- Auto-update.
 
 ## Possible follow-ups
 
 - Stream fetch progress per repo instead of a spinner.
 - Remember the last selected repo or sort order.
-- Open a repo in an external editor or reveal it in the file manager.
 - Store schema migration if `repos.json` ever changes shape.
 - Vitest/Playwright-style UI tests if the view logic grows beyond pure helpers.

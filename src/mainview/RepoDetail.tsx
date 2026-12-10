@@ -60,6 +60,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [diffMode, setDiffMode] = useState<DiffMode>("working");
 	const [diffs, setDiffs] = useState<Partial<Record<DiffMode, DiffState>>>({});
+	const [favourite, setFavourite] = useState(repo.favourite);
 
 	const statusToken = useRef(0);
 	const branchToken = useRef(0);
@@ -228,6 +229,28 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 		if (!result.ok) setActionError(result.error.message);
 	}
 
+	async function handleToggleFavourite() {
+		setActionError(null);
+		const result = await api.setFavourite(repo.id, !favourite);
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+		setFavourite(result.value.favourite);
+	}
+
+	async function handleOpenInEditor() {
+		setActionError(null);
+		const result = await api.openRepo(repo.id, "editor");
+		if (!result.ok) setActionError(result.error.message);
+	}
+
+	async function handleReveal() {
+		setActionError(null);
+		const result = await api.openRepo(repo.id, "fileManager");
+		if (!result.ok) setActionError(result.error.message);
+	}
+
 	async function handleRemove() {
 		setActionError(null);
 		const result = await api.removeRepo(repo.id);
@@ -255,13 +278,43 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 							Back
 						</button>
 						<div className="min-w-0 flex-1">
-							<h1 className="truncate">{repo.name}</h1>
+							<div className="flex min-w-0 items-center gap-1.5">
+								<h1 className="truncate">{repo.name}</h1>
+								<button
+									type="button"
+									aria-pressed={favourite}
+									aria-label={favourite ? `Unpin ${repo.name}` : `Pin ${repo.name} to the top`}
+									title={favourite ? `Unpin ${repo.name}` : `Pin ${repo.name} to the top`}
+									className={`inline-flex size-7 shrink-0 items-center justify-center rounded-input transition-colors duration-(--dur-micro) hover:bg-paper-2 ${
+										favourite ? "text-warning" : "text-muted hover:text-ink"
+									}`}
+									onClick={() => void handleToggleFavourite()}
+								>
+									<Icon name="star" filled={favourite} className="size-4" />
+								</button>
+							</div>
 							<p className="truncate font-outlier text-xs text-muted" title={repo.path}>
 								{repo.path}
 							</p>
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
 							<RemoveButton name={repo.name} onConfirm={() => void handleRemove()} />
+							<button
+								type="button"
+								className={SECONDARY_BUTTON}
+								onClick={() => void handleOpenInEditor()}
+							>
+								<Icon name="editor" />
+								Open in editor
+							</button>
+							<button
+								type="button"
+								className={SECONDARY_BUTTON}
+								onClick={() => void handleReveal()}
+							>
+								<Icon name="reveal" />
+								Reveal
+							</button>
 							<button
 								type="button"
 								className={SECONDARY_BUTTON}

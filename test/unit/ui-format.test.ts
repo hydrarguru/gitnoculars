@@ -184,6 +184,17 @@ describe("attention sorting", () => {
 		]);
 	});
 
+	test("favourites stay above the rest in both modes", () => {
+		const rows = [
+			{ name: "alpha", status: makeStatus(), hasError: true },
+			{ name: "zeta", status: makeStatus(), favourite: true },
+			{ name: "beta", status: makeStatus({ behind: 1 }), favourite: true },
+		];
+
+		expect(sortRepos(rows, "name").map((row) => row.name)).toEqual(["beta", "zeta", "alpha"]);
+		expect(sortRepos(rows, "attention").map((row) => row.name)).toEqual(["beta", "zeta", "alpha"]);
+	});
+
 	test("unknown statuses rank after clean and error outranks behind", () => {
 		expect(attentionRank({ name: "loading" })).toBe(5);
 		expect(attentionRank({ name: "clean", status: makeStatus() })).toBe(4);

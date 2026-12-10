@@ -22,6 +22,7 @@ export type ErrorCode =
 	| "no_web_remote"
 	| "open_failed"
 	| "dialog_failed"
+	| "update_failed"
 	| "store_failed";
 
 export interface AppFailure {
@@ -34,12 +35,23 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: AppFailure 
 export interface AppEnvironment {
 	gitFound: boolean;
 	gitVersion: string | null;
+	canUpdate: boolean;
 }
 
 export interface RepoRef {
 	id: RepoId;
 	name: string;
 	path: string;
+	favourite: boolean;
+}
+
+export type OpenTarget = "editor" | "fileManager";
+
+export interface UpdateCheck {
+	currentVersion: string;
+	version: string;
+	updateAvailable: boolean;
+	updateReady: boolean;
 }
 
 export type ChangeKind = "tracked" | "untracked" | "conflicted";
@@ -123,6 +135,16 @@ export interface AppRPC {
 			pickRepoFolder: { params: {}; response: Result<string[]> };
 			addRepo: { params: { path: string }; response: Result<RepoRef> };
 			removeRepo: { params: { id: RepoId }; response: Result<void> };
+			setFavourite: {
+				params: { id: RepoId; favourite: boolean };
+				response: Result<RepoRef>;
+			};
+			openRepo: {
+				params: { id: RepoId; target: OpenTarget };
+				response: Result<void>;
+			};
+			checkForUpdate: { params: {}; response: Result<UpdateCheck> };
+			applyUpdate: { params: {}; response: Result<void> };
 			listRepos: { params: {}; response: Result<RepoRef[]> };
 			getStatus: { params: { id: RepoId }; response: Result<RepoStatus> };
 			fetchRepo: { params: { id: RepoId }; response: Result<void> };

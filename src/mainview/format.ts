@@ -59,6 +59,7 @@ export interface RepoSortRow {
 	name: string;
 	status?: RepoStatus | null;
 	hasError?: boolean;
+	favourite?: boolean;
 }
 
 const ATTENTION = {
@@ -87,6 +88,8 @@ function byName(a: RepoSortRow, b: RepoSortRow): number {
 
 export function sortRepos<T extends RepoSortRow>(rows: readonly T[], mode: SortMode): T[] {
 	return [...rows].sort((a, b) => {
+		const pinned = Number(b.favourite === true) - Number(a.favourite === true);
+		if (pinned !== 0) return pinned;
 		if (mode === "attention") {
 			const rank = attentionRank(a) - attentionRank(b);
 			if (rank !== 0) return rank;

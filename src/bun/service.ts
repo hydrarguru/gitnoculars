@@ -42,6 +42,15 @@ const GIT_MISSING =
 	"Git was not found on this system. Install Git, make sure it is on PATH, then restart Gitnoculars.";
 const FETCH_CONCURRENCY = 3;
 
+function toRepoRef(repo: StoredRepo, platform: NodeJS.Platform): RepoRef {
+	return {
+		id: repo.id,
+		name: repoName(repo.path, platform),
+		path: repo.path,
+		favourite: repo.favourite === true,
+	};
+}
+
 export class GitnocularsService {
 	private readonly store: RepoStore;
 	private readonly platform: NodeJS.Platform;
@@ -117,10 +126,7 @@ export class GitnocularsService {
 		const saved = await this.store.add(topLevel);
 		if (!saved.ok) return saved;
 
-		return {
-			ok: true,
-			value: { id: saved.value.id, name: repoName(topLevel, this.platform), path: topLevel },
-		};
+		return { ok: true, value: toRepoRef(saved.value, this.platform) };
 	}
 
 	async listRepos(): Promise<Result<RepoRef[]>> {
@@ -128,16 +134,27 @@ export class GitnocularsService {
 		if (!listed.ok) return listed;
 		return {
 			ok: true,
-			value: listed.value.map((repo) => ({
-				id: repo.id,
-				name: repoName(repo.path, this.platform),
-				path: repo.path,
-			})),
+			value: listed.value.map((repo) => toRepoRef(repo, this.platform)),
 		};
 	}
 
 	async removeRepo(id: RepoId): Promise<Result<void>> {
 		return this.store.remove(id);
+	}
+
+	async setFavourite(id: RepoId, favourite: boolean): Promise<Result<RepoRef>> {
+		const updated = await this.store.setFavourite(id, favourite);
+		if (!updated.ok) return updated;
+		return { ok: true, value: toRepoRef(updated.value, this.platform) };
+	}
+
+	async repoPath(id: RepoId): Promise<Result<string>> {
+		const listed = await this.store.list();
+		if (!listed.ok) return listed;
+
+		const repo = listed.value.find((entry) => entry.id === id);
+		if (!repo) return fail("unknown_repo", `No repository with id "${id}".`);
+		return { ok: true, value: repo.path };
 	}
 
 	async getStatus(id: RepoId): Promise<Result<RepoStatus>> {

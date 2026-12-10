@@ -4,6 +4,9 @@ Watch many git repositories at once. Gitnoculars keeps one window over the
 repos you care about so you can see what changed, what is ahead or behind, and
 which branch each one is on without opening a terminal per repo.
 
+Pin the repos you reach for most, open any repo in your editor, or reveal it in
+the file manager. Packaged builds update themselves from GitHub Releases.
+
 It can fetch, switch branches, and read diffs. It cannot commit, pull, push,
 merge, rebase, stash, reset, clean, stage, or discard. Nothing in the app
 destroys work.
@@ -15,6 +18,14 @@ destroys work.
 - macOS 14+, Windows, or Linux with GTK WebKit 4.1. The app renders in the
   system webview (WKWebView, WebView2, or WebKitGTK).
 - For development: Bun and [Hutch](https://docs.electrobun.dev/electrobun/guides/hutch/).
+
+## Open in an editor
+
+Gitnoculars looks for a code editor in this order: `GITNOCULARS_EDITOR`, then
+common editors on `PATH`, then common editor app bundles on macOS. Set
+`GITNOCULARS_EDITOR` to an editor executable when launching from a terminal or
+in development to choose a specific one. Reveal opens the repo's folder in
+Finder, Explorer, or the file manager.
 
 ## Development
 

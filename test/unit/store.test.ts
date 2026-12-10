@@ -77,6 +77,51 @@ describe("RepoStore", () => {
 		});
 	});
 
+	test("starts repos as not favourite", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const added = await store.add("/work/one");
+		expect(added.ok && added.value.favourite).toBe(false);
+	});
+
+	test("marks and clears a favourite", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const added = await store.add("/work/one");
+		if (!added.ok) throw new Error("fixture add failed");
+
+		const marked = await store.setFavourite(added.value.id, true);
+		expect(marked.ok && marked.value.favourite).toBe(true);
+
+		const listed = await new RepoStore(storeFile, "darwin").list();
+		expect(listed.ok && listed.value[0]?.favourite).toBe(true);
+
+		const cleared = await store.setFavourite(added.value.id, false);
+		expect(cleared.ok && cleared.value.favourite).toBe(false);
+	});
+
+	test("reports an unknown id when favouriting", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const marked = await store.setFavourite("nope", true);
+		expect(marked).toEqual({
+			ok: false,
+			error: { code: "unknown_repo", message: expect.stringContaining("nope") },
+		});
+	});
+
+	test("loads a repo list written before favourites existed", async () => {
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(join(root, "data"), { recursive: true });
+		writeFileSync(
+			storeFile,
+			JSON.stringify({
+				schemaVersion: 1,
+				repos: [{ id: "old", path: "/work/old", addedAt: "2026-01-01T00:00:00.000Z" }],
+			}),
+		);
+
+		const listed = await new RepoStore(storeFile, "darwin").list();
+		expect(listed.ok && listed.value[0]?.favourite).toBe(false);
+	});
+
 	test("does not overwrite a corrupt store file", async () => {
 		const { mkdirSync } = await import("node:fs");
 		mkdirSync(join(root, "data"), { recursive: true });

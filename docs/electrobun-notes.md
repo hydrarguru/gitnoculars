@@ -77,6 +77,40 @@ need a larger `maxRequestTime` (Gitnoculars sets it per request).
   `repos.json` there.
 - `Utils.showMessageBox` is available for blocking dialogs; Gitnoculars only
   needs it indirectly through the git-not-found screen, so it is not used yet.
+- `Utils.showItemInFolder(path)` reveals a folder in Finder, Explorer, or the
+  Linux file manager. `Utils.openPath(path)` opens a path with its default
+  application; Gitnoculars uses the reveal call for the file-manager action.
+- Opening an editor has no native helper. `src/bun/editor.ts` resolves
+  `GITNOCULARS_EDITOR`, then well-known editor commands on `PATH`, then macOS
+  app bundles, and spawns the editor detached from the app.
+
+## Updates
+
+Electrobun 2.0.8 ships the updater in the packaged runtime. `release.baseUrl`
+in `electrobun.config.ts` points at the GitHub Releases latest-download
+redirect, which the updater docs list as a supported stable host:
+
+```
+release: {
+  baseUrl: "https://github.com/hydrarguru/gitnoculars/releases/latest/download",
+}
+```
+
+Hutch writes the update manifest, checksum, and compressed bundle to
+`artifacts/`. Gitnoculars' release workflow uploads the whole directory, so the
+manifest and bundle land on the same release. The updater needs the manifest,
+the `.tar.zst` bundle, and any patch files published together; publishing only
+the DMG or installer leaves packaged apps unable to update.
+
+`Updater.localInfo.channel()` returns `dev` for a development build and the
+updater never reports an update on that channel. The app exposes an
+`AppEnvironment.canUpdate` flag and only checks in stable or canary builds.
+`src/bun/rpc.ts` checks, downloads, and reports `updateReady`; the view shows a
+restart banner and calls `applyUpdate()`.
+
+The updater uses GitHub's `/releases/latest/download` redirect, so canary
+releases cannot update through it. Canary builds need a static host with an
+unversioned base URL before they can self-update.
 
 ## Platform status
 

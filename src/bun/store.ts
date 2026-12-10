@@ -7,6 +7,7 @@ export interface StoredRepo {
 	id: string;
 	path: string;
 	addedAt: string;
+	favourite: boolean;
 }
 
 interface StoreFile {
@@ -20,7 +21,10 @@ function isStoredRepo(value: unknown): value is StoredRepo {
 	if (typeof value !== "object" || value === null) return false;
 	const repo = value as Record<string, unknown>;
 	return (
-		typeof repo.id === "string" && typeof repo.path === "string" && typeof repo.addedAt === "string"
+		typeof repo.id === "string" &&
+		typeof repo.path === "string" &&
+		typeof repo.addedAt === "string" &&
+		(repo.favourite === undefined || typeof repo.favourite === "boolean")
 	);
 }
 
@@ -72,7 +76,10 @@ export class RepoStore {
 			);
 		}
 
-		return { ok: true, value: parsed.repos };
+		return {
+			ok: true,
+			value: parsed.repos.map((repo) => ({ ...repo, favourite: repo.favourite === true })),
+		};
 	}
 
 	private serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -89,6 +96,10 @@ export class RepoStore {
 		return this.serialize(() => this.removeNow(id));
 	}
 
+	setFavourite(id: string, favourite: boolean): Promise<Result<StoredRepo>> {
+		return this.serialize(() => this.setFavouriteNow(id, favourite));
+	}
+
 	private async addNow(path: string): Promise<Result<StoredRepo>> {
 		const listed = await this.list();
 		if (!listed.ok) return listed;
@@ -102,6 +113,7 @@ export class RepoStore {
 			id: crypto.randomUUID(),
 			path,
 			addedAt: new Date().toISOString(),
+			favourite: false,
 		};
 
 		const saved = await this.write([...listed.value, repo]);
@@ -121,6 +133,30 @@ export class RepoStore {
 		const saved = await this.write(remaining);
 		if (!saved.ok) return saved;
 		return { ok: true, value: undefined };
+	}
+
+	private async setFavouriteNow(id: string, favourite: boolean): Promise<Result<StoredRepo>> {
+		const listed = await this.list();
+		if (!listed.ok) return listed;
+
+		const index = listed.value.findIndex((repo) => repo.id === id);
+		const existing = listed.value[index];
+		if (existing === undefined) {
+			return fail("unknown_repo", `No repository with id "${id}".`);
+		}
+
+		const updated: StoredRepo = {
+			id: existing.id,
+			path: existing.path,
+			addedAt: existing.addedAt,
+			favourite,
+		};
+		const repos = [...listed.value];
+		repos[index] = updated;
+
+		const saved = await this.write(repos);
+		if (!saved.ok) return saved;
+		return { ok: true, value: updated };
 	}
 
 	private async write(repos: StoredRepo[]): Promise<Result<void>> {
