@@ -19,7 +19,7 @@ jobs:
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
-              --notes "Unsigned builds. On macOS, right-click the app and choose Open on first launch."
+              --notes "Unsigned builds. On macOS, copy the app to Applications, then run xattr -cr /Applications/Gitnoculars.app if Gatekeeper says it is damaged."
           fi
 
   macos:

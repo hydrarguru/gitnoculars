@@ -164,6 +164,18 @@ Apps are unsigned in development. `build.mac.codesign` and
 `build.mac.notarize` default off; keeping them off avoids requiring signing
 credentials for local builds.
 
+Unsigned macOS downloads open with the quarantine flag, and Gatekeeper reports
+the app as damaged instead of offering the usual right-click Open override.
+Clearing the flag once fixes it:
+
+```
+xattr -cr "/Applications/Gitnoculars.app"
+```
+
+Signing and notarizing the release removes this step. The Electrobun
+code-signing guide documents the Developer ID and App Store Connect credentials
+needed.
+
 ## Friction log
 
 - The Linux artifact in `build/stable-linux-*/Gitnoculars` is a self-extracting

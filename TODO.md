@@ -11,7 +11,7 @@ Deferred from v1, in rough priority order.
 
 ## Electrobun
 
-- Add signing and notarization configuration when releases matter; `build.mac.codesign` and `build.mac.notarize` are off.
+- Add signing and notarization configuration when releases matter; `build.mac.codesign` and `build.mac.notarize` are off. Until then, macOS downloads need `xattr -cr "/Applications/Gitnoculars.app"` before Gatekeeper lets them open.
 - The release workflow ships macOS arm64 and Windows x64 only. Linux and macOS Intel artifacts are not built yet.
 
 ## Features deliberately left out of v1

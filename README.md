@@ -19,6 +19,17 @@ destroys work.
   system webview (WKWebView, WebView2, or WebKitGTK).
 - For development: Bun and [Hutch](https://docs.electrobun.dev/electrobun/guides/hutch/).
 
+## Installing on macOS
+
+Release builds are unsigned. After copying Gitnoculars to Applications, clear
+the download quarantine flag once, then open it:
+
+```
+xattr -cr "/Applications/Gitnoculars.app"
+```
+
+Without this, macOS may report that the app is damaged and refuse to open it.
+
 ## Open in an editor
 
 Gitnoculars looks for a code editor in this order: `GITNOCULARS_EDITOR`, then
