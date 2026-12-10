@@ -11,8 +11,9 @@ import {
 	fileStatusLetter,
 	relativeTime,
 } from "./format";
+import { Icon } from "./Icon";
 import { Badge, Spinner } from "./StatusBadge";
-import { FOCUS_RING, PRIMARY_BUTTON, SECONDARY_BUTTON, syncTone } from "./ui";
+import { NOTICE_ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON, SELECT_FIELD, syncTone } from "./ui";
 
 const DIFF_TABS: { mode: DiffMode; label: string }[] = [
 	{ mode: "working", label: "Working" },
@@ -22,12 +23,9 @@ const DIFF_TABS: { mode: DiffMode; label: string }[] = [
 ];
 
 const FILE_LETTER_CLASSES: Record<ChangedFile["kind"], string> = {
-	tracked:
-		"border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300",
-	untracked:
-		"border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300",
-	conflicted:
-		"border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300",
+	tracked: "text-warning",
+	untracked: "text-success",
+	conflicted: "text-error",
 };
 
 export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void }) {
@@ -182,50 +180,47 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 
 	return (
 		<div className="min-h-screen">
-			<header className="sticky top-0 z-10 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/95">
-				<div className="mx-auto max-w-7xl px-5 py-3">
-					<div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+			<header className="sticky top-0 z-(--z-sticky) border-b border-rule bg-paper">
+				<div className="mx-auto max-w-(--container) px-6 py-3">
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
 						<button type="button" className={SECONDARY_BUTTON} onClick={onBack}>
+							<Icon name="back" />
 							Back
 						</button>
 						<div className="min-w-0 flex-1">
-							<h1 className="truncate text-lg font-semibold tracking-tight">{repo.name}</h1>
-							<p
-								className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400"
-								title={repo.path}
-							>
+							<h1 className="truncate">{repo.name}</h1>
+							<p className="truncate font-outlier text-xs text-muted" title={repo.path}>
 								{repo.path}
 							</p>
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
 							<button
 								type="button"
-								className={PRIMARY_BUTTON}
-								onClick={() => void handleFetch()}
-								disabled={fetching}
+								className={`${SECONDARY_BUTTON} text-error`}
+								onClick={() => void handleRemove()}
 							>
-								{fetching && <Spinner label={`Fetching ${repo.name}`} />}
-								{fetching ? "Fetching…" : "Fetch"}
+								<Icon name="trash" />
+								Remove
 							</button>
 							<button type="button" className={SECONDARY_BUTTON} onClick={() => void reload()}>
+								<Icon name="refresh" />
 								Refresh
 							</button>
 							<button
 								type="button"
-								className={`${SECONDARY_BUTTON} text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950`}
-								onClick={() => void handleRemove()}
+								className={PRIMARY_BUTTON}
+								onClick={() => void handleFetch()}
+								disabled={fetching}
 							>
-								Remove
+								{fetching ? <Spinner label={`Fetching ${repo.name}`} /> : <Icon name="download" />}
+								{fetching ? "Fetching…" : "Fetch"}
 							</button>
 						</div>
 					</div>
 
-					<div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
-						<div className="min-w-0 sm:w-72">
-							<label
-								htmlFor="branch-picker"
-								className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400"
-							>
+					<div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2 border-t border-rule pt-3">
+						<div className="min-w-0 sm:w-80">
+							<label htmlFor="branch-picker" className="mb-1 block font-display text-xs text-muted">
 								Branch
 							</label>
 							<select
@@ -233,7 +228,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 								value={currentLocalBranch}
 								disabled={branchPickerDisabled}
 								onChange={(event) => void handleSwitchBranch(event)}
-								className="w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-800 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus-visible:ring-blue-400"
+								className={`${SELECT_FIELD} w-full font-outlier`}
 							>
 								<option value="" disabled>
 									{branches === null
@@ -266,38 +261,38 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 								)}
 							</select>
 							{branchLocked && (
-								<p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+								<p className="mt-1 text-xs text-warning">
 									Commit or stash tracked changes to switch branches.
 								</p>
 							)}
 							{switching && (
-								<p className="mt-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+								<p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
 									<Spinner label="Switching branch" />
 									Switching…
 								</p>
 							)}
 							{switchError !== null && (
-								<p role="alert" className="mt-1 text-xs break-words text-red-700 dark:text-red-400">
+								<p role="alert" className="mt-1 text-xs break-words text-error">
 									{switchError}
 								</p>
 							)}
 							{branchesError !== null && (
-								<p role="alert" className="mt-1 text-xs break-words text-red-700 dark:text-red-400">
+								<p role="alert" className="mt-1 text-xs break-words text-error">
 									{branchesError}
 								</p>
 							)}
 						</div>
 
-						<div className="flex flex-wrap items-center gap-2 pb-1.5">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2">
 							{status === null ? (
-								<span className="text-sm text-neutral-500 dark:text-neutral-400">—</span>
+								<span className="text-sm text-muted">—</span>
 							) : (
 								<>
-									<span className="text-sm text-neutral-500 dark:text-neutral-400">On</span>
-									<span className="text-sm font-medium">{branchLabel(status)}</span>
+									<span className="text-sm text-muted">On</span>
+									<span className="font-outlier text-sm font-medium">{branchLabel(status)}</span>
 									{status.detached && <Badge tone="warning">detached</Badge>}
 									<Badge tone={syncTone(status)}>{aheadBehindLabel(status)}</Badge>
-									<span className="text-xs text-neutral-500 dark:text-neutral-400">
+									<span className="text-sm text-muted">
 										Fetched {relativeTime(status.lastFetch)}
 									</span>
 								</>
@@ -308,56 +303,48 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 				</div>
 			</header>
 
-			<main className="mx-auto max-w-7xl px-5 py-4">
+			<main className="mx-auto max-w-(--container) px-6 py-5">
 				{actionError !== null && (
-					<div
-						role="alert"
-						className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm break-words text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
-					>
+					<div role="alert" className={`mb-4 ${NOTICE_ERROR}`}>
 						{actionError}
 					</div>
 				)}
 
-				<div className="grid gap-4 lg:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
+				<div className="grid gap-6 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
 					<section className="min-w-0 self-start">
-						<div className="mb-2 flex items-baseline justify-between">
-							<h2 className="text-sm font-medium">Changed files</h2>
-							<span className="text-xs text-neutral-500 dark:text-neutral-400">
+						<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+							<h2>Changed files</h2>
+							<span className="text-sm text-muted tabular-nums">
 								{statusLoading && status === null ? "" : files.length}
 							</span>
 						</div>
 
 						{statusError !== null ? (
-							<p
-								role="alert"
-								className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm break-words text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-400"
-							>
+							<p role="alert" className={NOTICE_ERROR}>
 								{statusError}
 							</p>
 						) : statusLoading && status === null ? (
-							<div className="flex items-center gap-2 px-1 py-2 text-sm text-neutral-500 dark:text-neutral-400">
+							<div className="flex items-center gap-2 py-2 text-sm text-muted">
 								<Spinner label="Loading changed files" />
 								Loading…
 							</div>
 						) : files.length === 0 ? (
-							<p className="rounded-lg border border-neutral-200 px-3 py-6 text-center text-sm text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-								No changes
-							</p>
+							<p className="py-6 text-sm text-muted">No changes</p>
 						) : (
-							<ul className="divide-y divide-neutral-200 overflow-hidden rounded-lg border border-neutral-200 bg-white dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-900">
+							<ul>
 								{files.map((file) => (
 									<li
 										key={`${file.origPath ?? ""}:${file.path}`}
-										className="flex items-start gap-2 px-2.5 py-2"
+										className="flex items-start gap-3 border-b border-rule px-1 py-2"
 									>
 										<span
 											aria-hidden="true"
-											className={`mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded border font-mono text-[11px] font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
+											className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
 										>
 											{fileStatusLetter(file)}
 										</span>
 										<span
-											className="min-w-0 font-mono text-xs break-all text-neutral-700 dark:text-neutral-300"
+											className="min-w-0 font-outlier text-xs break-all text-ink-2"
 											title={filePathLabel(file)}
 										>
 											{filePathLabel(file)}
@@ -372,7 +359,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 						<div
 							role="group"
 							aria-label="Diff mode"
-							className="mb-2 flex flex-wrap gap-1 rounded-lg border border-neutral-200 bg-white p-1 dark:border-neutral-800 dark:bg-neutral-900"
+							className="mb-3 flex flex-wrap gap-1 border-b border-rule-2"
 						>
 							{DIFF_TABS.map((tab) => {
 								const active = tab.mode === diffMode;
@@ -382,10 +369,10 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 										type="button"
 										aria-pressed={active}
 										onClick={() => selectDiffMode(tab.mode)}
-										className={`rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${FOCUS_RING} ${
+										className={`-mb-px h-9 border-b-2 px-3 font-display text-sm font-medium transition-colors duration-(--dur-micro) ${
 											active
-												? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900"
-												: "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+												? "border-accent text-ink"
+												: "border-transparent text-muted hover:text-ink"
 										}`}
 									>
 										{tab.label}
@@ -394,13 +381,11 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 							})}
 						</div>
 
-						<div className="min-w-0 rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-							<div className="min-w-0 overflow-x-auto p-2">
-								<DiffView
-									state={diffs[diffMode]}
-									untracked={diffMode === "working" ? (status?.changes.untracked ?? 0) : 0}
-								/>
-							</div>
+						<div className="min-w-0 overflow-x-auto">
+							<DiffView
+								state={diffs[diffMode]}
+								untracked={diffMode === "working" ? (status?.changes.untracked ?? 0) : 0}
+							/>
 						</div>
 					</section>
 				</div>

@@ -26,7 +26,7 @@ export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracke
 
 	if (state === undefined || state.loading) {
 		return (
-			<div className="flex items-center gap-2 px-3 py-6 text-sm text-neutral-500 dark:text-neutral-400">
+			<div className="flex items-center gap-2 py-6 text-sm text-muted">
 				<Spinner label="Loading diff" />
 				Loading diff…
 			</div>
@@ -35,7 +35,7 @@ export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracke
 
 	if (state.error !== undefined) {
 		return (
-			<p role="alert" className="px-3 py-4 text-sm break-words text-red-700 dark:text-red-400">
+			<p role="alert" className="py-4 text-sm break-words text-error">
 				{state.error}
 			</p>
 		);
@@ -45,7 +45,7 @@ export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracke
 		return (
 			<div>
 				{state.result?.truncated === true && <TruncatedNotice />}
-				<p className="px-3 py-6 text-sm text-neutral-500 dark:text-neutral-400">
+				<p className="py-6 text-sm text-muted">
 					{untracked > 0
 						? `No diff to show. ${untracked} untracked ${untracked === 1 ? "file is" : "files are"} not included in diffs.`
 						: "No changes"}
@@ -64,7 +64,7 @@ export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracke
 
 function TruncatedNotice() {
 	return (
-		<p className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
+		<p className="mb-3 rounded-input border border-warning/40 bg-warning-wash px-2 py-1 text-xs font-medium text-warning">
 			Diff truncated at 2 MB
 		</p>
 	);
