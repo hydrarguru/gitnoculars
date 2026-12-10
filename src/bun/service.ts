@@ -52,9 +52,7 @@ export class GitnocularsService {
 		return fail("git_not_found", GIT_MISSING);
 	}
 
-	private async resolveRepo(
-		id: RepoId,
-	): Promise<Result<{ repo: StoredRepo; runner: GitRunner }>> {
+	private async resolveRepo(id: RepoId): Promise<Result<{ repo: StoredRepo; runner: GitRunner }>> {
 		const listed = await this.store.list();
 		if (!listed.ok) return listed;
 
@@ -97,7 +95,10 @@ export class GitnocularsService {
 			readOnly: true,
 		});
 		if (probe.timedOut) {
-			return fail("timeout", `Git did not answer within ${READ_TIMEOUT_MS / 1000} s for ${inputPath}.`);
+			return fail(
+				"timeout",
+				`Git did not answer within ${READ_TIMEOUT_MS / 1000} s for ${inputPath}.`,
+			);
 		}
 		if (probe.exitCode !== 0) {
 			return fail("not_a_repo", `${inputPath} is not inside a git work tree.`);
@@ -145,7 +146,10 @@ export class GitnocularsService {
 			readOnly: true,
 		});
 		if (output.timedOut) {
-			return fail("timeout", `git status timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`);
+			return fail(
+				"timeout",
+				`git status timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
 		}
 		if (output.exitCode !== 0) {
 			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
@@ -166,10 +170,7 @@ export class GitnocularsService {
 			readOnly: false,
 		});
 		if (output.timedOut) {
-			return fail(
-				"timeout",
-				`Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`,
-			);
+			return fail("timeout", `Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`);
 		}
 		if (output.exitCode !== 0) {
 			const specific = classifyGitFailure(output.stderr, repo.path, "fetch_failed");
@@ -191,7 +192,8 @@ export class GitnocularsService {
 	async fetchAll(): Promise<FetchAllResult> {
 		const listed = await this.store.list();
 		if (!listed.ok) return { results: [], error: listed.error };
-		if (!this.runner) return { results: [], error: { code: "git_not_found", message: GIT_MISSING } };
+		if (!this.runner)
+			return { results: [], error: { code: "git_not_found", message: GIT_MISSING } };
 
 		const ids = listed.value.map((repo) => repo.id);
 		const results = await mapWithConcurrency(ids, FETCH_CONCURRENCY, async (id) => {
@@ -309,7 +311,10 @@ export class GitnocularsService {
 			maxStdout: MAX_DIFF_BYTES,
 		});
 		if (output.timedOut) {
-			return fail("timeout", `git diff timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`);
+			return fail(
+				"timeout",
+				`git diff timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
 		}
 		if (output.exitCode !== 0 && !output.truncated) {
 			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "diff_failed") };

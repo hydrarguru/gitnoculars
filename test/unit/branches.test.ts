@@ -43,11 +43,7 @@ describe("selectBranches", () => {
 
 	test("keeps locals and only remote branches without a local counterpart", () => {
 		const branches = selectBranches(rows);
-		expect(branches.map((branch) => branch.name)).toEqual([
-			"main",
-			"feature",
-			"origin/team/x",
-		]);
+		expect(branches.map((branch) => branch.name)).toEqual(["main", "feature", "origin/team/x"]);
 	});
 
 	test("marks the current branch", () => {

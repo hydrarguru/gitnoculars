@@ -20,9 +20,7 @@ function isStoredRepo(value: unknown): value is StoredRepo {
 	if (typeof value !== "object" || value === null) return false;
 	const repo = value as Record<string, unknown>;
 	return (
-		typeof repo.id === "string" &&
-		typeof repo.path === "string" &&
-		typeof repo.addedAt === "string"
+		typeof repo.id === "string" && typeof repo.path === "string" && typeof repo.addedAt === "string"
 	);
 }
 
@@ -79,9 +77,7 @@ export class RepoStore {
 		const listed = await this.list();
 		if (!listed.ok) return listed;
 
-		const duplicate = listed.value.find((repo) =>
-			sameRepoPath(repo.path, path, this.platform),
-		);
+		const duplicate = listed.value.find((repo) => sameRepoPath(repo.path, path, this.platform));
 		if (duplicate) {
 			return fail("duplicate", `Already tracking ${duplicate.path}.`);
 		}

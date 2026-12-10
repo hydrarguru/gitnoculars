@@ -1,113 +1,114 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import type { AppEnvironment, RepoRef } from "../shared/types";
+import { api } from "./api";
+import { Overview } from "./Overview";
+import { RepoDetail } from "./RepoDetail";
+import { Spinner } from "./StatusBadge";
+
+const PRIMARY_BUTTON =
+	"inline-flex items-center justify-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+
+function CenteredPanel({ children }: { children: ReactNode }) {
+	return (
+		<div className="flex min-h-screen items-center justify-center px-6 py-10">
+			<div className="w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+				{children}
+			</div>
+		</div>
+	);
+}
 
 function App() {
-	const [count, setCount] = useState(0);
+	const [environment, setEnvironment] = useState<AppEnvironment | null>(null);
+	const [environmentError, setEnvironmentError] = useState<string | null>(null);
+	const [checking, setChecking] = useState(true);
+	const [selectedRepo, setSelectedRepo] = useState<RepoRef | null>(null);
+
+	const checkEnvironment = useCallback(async () => {
+		setChecking(true);
+		const result = await api.getEnvironment();
+		setChecking(false);
+		if (result.ok) {
+			setEnvironment(result.value);
+			setEnvironmentError(null);
+		} else {
+			setEnvironmentError(result.error.message);
+		}
+	}, []);
+
+	useEffect(() => {
+		void checkEnvironment();
+	}, [checkEnvironment]);
+
+	let content: ReactNode;
+
+	if (environmentError !== null) {
+		content = (
+			<CenteredPanel>
+				<h1 className="text-lg font-semibold">Gitnoculars could not start</h1>
+				<p role="alert" className="mt-2 text-sm break-words text-red-700 dark:text-red-400">
+					{environmentError}
+				</p>
+				<button
+					type="button"
+					className={`${PRIMARY_BUTTON} mt-4`}
+					onClick={() => void checkEnvironment()}
+					disabled={checking}
+				>
+					Try again
+				</button>
+			</CenteredPanel>
+		);
+	} else if (environment === null) {
+		content = (
+			<div className="flex min-h-screen items-center justify-center gap-2 px-6 text-sm text-neutral-500 dark:text-neutral-400">
+				<Spinner label="Starting Gitnoculars" />
+				Checking Git…
+			</div>
+		);
+	} else if (!environment.gitFound) {
+		content = (
+			<CenteredPanel>
+				<p className="text-xs font-medium tracking-wide text-red-700 uppercase dark:text-red-400">
+					Setup required
+				</p>
+				<h1 className="mt-1 text-xl font-semibold">Git not found</h1>
+				<p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300">
+					Gitnoculars needs Git installed and available on your PATH before it can read
+					repositories.
+				</p>
+				<ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm text-neutral-600 dark:text-neutral-300">
+					<li>
+						Download and install Git from{" "}
+						<code className="font-mono text-[13px]">git-scm.com/downloads</code>.
+					</li>
+					<li>
+						Make sure the <code className="font-mono text-[13px]">git</code> command works in a new
+						terminal and that its folder is on your PATH.
+					</li>
+					<li>Restart Gitnoculars.</li>
+				</ol>
+				<button
+					type="button"
+					className={`${PRIMARY_BUTTON} mt-5`}
+					onClick={() => void checkEnvironment()}
+					disabled={checking}
+				>
+					{checking && <Spinner label="Checking for Git" />}
+					Check again
+				</button>
+			</CenteredPanel>
+		);
+	} else if (selectedRepo !== null) {
+		content = <RepoDetail repo={selectedRepo} onBack={() => setSelectedRepo(null)} />;
+	} else {
+		content = <Overview onOpenRepo={setSelectedRepo} />;
+	}
 
 	return (
-		<div className="min-h-screen bg-linear-to-br from-indigo-500 to-purple-600 text-gray-900">
-			<div className="container mx-auto px-4 py-10 max-w-3xl">
-				<h1 className="text-5xl font-bold text-center text-white mb-2 drop-shadow-lg">
-					React + Tailwind + Vite
-				</h1>
-				<p className="text-xl text-center text-white/90 mb-10">
-					A fast Electrobun app with hot module replacement
-				</p>
-
-				<div className="bg-white rounded-xl shadow-xl p-8 mb-8">
-					<h2 className="text-2xl font-semibold text-indigo-600 mb-4">
-						Interactive Counter
-					</h2>
-					<p className="mb-4 text-gray-600">
-						Click the button below to test React state. With HMR enabled, you
-						can edit this component and see changes instantly without losing
-						state.
-					</p>
-					<div className="flex items-center gap-4">
-						<button
-							onClick={() => setCount((c) => c + 1)}
-							className="px-6 py-3 bg-indigo-600 text-white font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-md hover:shadow-lg"
-						>
-							Count: {count}
-						</button>
-						<button
-							onClick={() => setCount(0)}
-							className="px-4 py-3 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-colors"
-						>
-							Reset
-						</button>
-					</div>
-				</div>
-
-				<div className="bg-white rounded-xl shadow-xl p-8 mb-8">
-					<h2 className="text-2xl font-semibold text-indigo-600 mb-4">
-						Getting Started
-					</h2>
-					<ul className="space-y-3 text-gray-700">
-						<li className="flex items-start gap-2">
-							<span className="text-indigo-500 font-bold">1.</span>
-							<span>
-								Run{" "}
-								<code className="bg-gray-100 px-2 py-1 rounded text-sm">
-									hutch run dev
-								</code>{" "}
-								for development without HMR
-							</span>
-						</li>
-						<li className="flex items-start gap-2">
-							<span className="text-indigo-500 font-bold">2.</span>
-							<span>
-								Run{" "}
-								<code className="bg-gray-100 px-2 py-1 rounded text-sm">
-									hutch run dev:hmr
-								</code>{" "}
-								for development with hot reload
-							</span>
-						</li>
-						<li className="flex items-start gap-2">
-							<span className="text-indigo-500 font-bold">3.</span>
-							<span>
-								Run{" "}
-								<code className="bg-gray-100 px-2 py-1 rounded text-sm">
-									hutch run build:canary
-								</code>{" "}
-								to build for production
-							</span>
-						</li>
-					</ul>
-				</div>
-
-				<div className="bg-white rounded-xl shadow-xl p-8">
-					<h2 className="text-2xl font-semibold text-indigo-600 mb-4">Stack</h2>
-					<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-						<div className="text-center p-4 bg-gray-50 rounded-lg">
-							<div className="text-3xl mb-2">⚡</div>
-							<div className="font-medium">Electrobun</div>
-						</div>
-						<div className="text-center p-4 bg-gray-50 rounded-lg">
-							<div className="text-3xl mb-2">⚛️</div>
-							<div className="font-medium">React</div>
-						</div>
-						<div className="text-center p-4 bg-gray-50 rounded-lg">
-							<div className="text-3xl mb-2">🎨</div>
-							<div className="font-medium">Tailwind</div>
-						</div>
-						<div className="text-center p-4 bg-gray-50 rounded-lg">
-							<div className="text-3xl mb-2">🔥</div>
-							<div className="font-medium">Vite HMR</div>
-						</div>
-					</div>
-				</div>
-
-				<div className="text-center text-white/80 mt-10 p-6 bg-white/10 rounded-lg backdrop-blur-sm">
-					<p>
-						Edit{" "}
-						<code className="bg-white/20 px-2 py-1 rounded text-sm">
-							src/mainview/App.tsx
-						</code>{" "}
-						and save to see HMR in action
-					</p>
-				</div>
-			</div>
+		<div className="min-h-screen bg-neutral-50 font-sans text-neutral-900 antialiased dark:bg-neutral-950 dark:text-neutral-100">
+			{content}
 		</div>
 	);
 }

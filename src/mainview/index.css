@@ -1,1 +1,54 @@
 @import "tailwindcss";
+
+@layer base {
+	html {
+		color-scheme: light dark;
+	}
+
+	body {
+		margin: 0;
+		font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+}
+
+.diff-view .d2h-wrapper {
+	font-family: inherit;
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.diff-view .d2h-file-wrapper {
+	overflow: hidden;
+	margin-bottom: 0.75rem;
+	border-radius: 0.5rem;
+}
+
+.diff-view .d2h-file-wrapper:last-child {
+	margin-bottom: 0;
+}
+
+.diff-view .d2h-file-header {
+	height: auto;
+	min-height: 2.25rem;
+	padding: 0.4rem 0.75rem;
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.diff-view .d2h-file-name {
+	width: 100%;
+}
+
+.diff-view .d2h-diff-table {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+}
+
+.diff-view .d2h-file-diff {
+	overflow-x: auto;
+}
+
+.diff-view .d2h-code-line-ctn {
+	user-select: text;
+}

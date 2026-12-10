@@ -1,7 +1,10 @@
 import { basename } from "node:path";
 import type { ErrorCode, Result } from "./types";
 
-export function normalizeTopLevel(input: string, platform: NodeJS.Platform = process.platform): string {
+export function normalizeTopLevel(
+	input: string,
+	platform: NodeJS.Platform = process.platform,
+): string {
 	let path = input.trim().replace(/\r$/, "");
 	if (platform === "win32") path = path.replace(/\\/g, "/");
 	if (path.length > 1 && /[\\/]$/.test(path) && !/^[A-Za-z]:\/$/.test(path)) {

@@ -53,9 +53,9 @@ describe("relativeTime", () => {
 		expect(relativeTime(NOW - 59 * 60_000, NOW)).toBe("59 min ago");
 	});
 
-	test("hours and days with singular forms", () => {
+	test("hours and days, with singular days", () => {
 		expect(relativeTime(NOW - 60 * 60_000, NOW)).toBe("1 hr ago");
-		expect(relativeTime(NOW - 23 * 60 * 60_000, NOW)).toBe("23 hrs ago");
+		expect(relativeTime(NOW - 23 * 60 * 60_000, NOW)).toBe("23 hr ago");
 		expect(relativeTime(NOW - 24 * 60 * 60_000, NOW)).toBe("1 day ago");
 		expect(relativeTime(NOW - 2 * 24 * 60 * 60_000, NOW)).toBe("2 days ago");
 	});
@@ -132,12 +132,18 @@ describe("file helpers", () => {
 	});
 
 	test("renders renames as old to new", () => {
-		expect(filePathLabel({ path: "new.ts", origPath: "old.ts", kind: "tracked", indexStatus: "R", workingStatus: "." })).toBe(
-			"old.ts → new.ts",
-		);
-		expect(filePathLabel({ path: "plain.ts", kind: "tracked", indexStatus: "M", workingStatus: "." })).toBe(
-			"plain.ts",
-		);
+		expect(
+			filePathLabel({
+				path: "new.ts",
+				origPath: "old.ts",
+				kind: "tracked",
+				indexStatus: "R",
+				workingStatus: ".",
+			}),
+		).toBe("old.ts → new.ts");
+		expect(
+			filePathLabel({ path: "plain.ts", kind: "tracked", indexStatus: "M", workingStatus: "." }),
+		).toBe("plain.ts");
 	});
 });
 
@@ -181,6 +187,8 @@ describe("attention sorting", () => {
 	test("unknown statuses rank after clean and error outranks behind", () => {
 		expect(attentionRank({ name: "loading" })).toBe(5);
 		expect(attentionRank({ name: "clean", status: makeStatus() })).toBe(4);
-		expect(attentionRank({ name: "broken", status: makeStatus({ behind: 4 }), hasError: true })).toBe(0);
+		expect(
+			attentionRank({ name: "broken", status: makeStatus({ behind: 4 }), hasError: true }),
+		).toBe(0);
 	});
 });

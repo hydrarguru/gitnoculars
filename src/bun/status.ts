@@ -70,7 +70,8 @@ export function parseStatus(output: string): ParsedStatus {
 	const records = output.split(nulSeparated ? "\0" : "\n");
 
 	for (let index = 0; index < records.length; index += 1) {
-		const record = (records[index] ?? "").replace(/\r$/, "");
+		const raw = records[index] ?? "";
+		const record = nulSeparated ? raw : raw.replace(/\r$/, "");
 		if (record.length === 0) continue;
 
 		if (record.startsWith("# branch.oid ")) {

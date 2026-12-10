@@ -39,6 +39,12 @@ jobs:
       - name: Install dependencies
         run: hutch run install
 
+      - name: Prepare Electrobun devkit
+        run: hutch electrobun prepare
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
       - name: Unit and integration tests
         run: bun test
 

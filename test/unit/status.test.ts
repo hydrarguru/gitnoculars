@@ -56,10 +56,7 @@ describe("parseStatus", () => {
 
 	test("marks a detached HEAD", () => {
 		const status = parseStatus(
-			nulRecords(
-				"# branch.oid abcdef1234567890",
-				"# branch.head (detached)",
-			),
+			nulRecords("# branch.oid abcdef1234567890", "# branch.head (detached)"),
 		);
 
 		expect(status.detached).toBe(true);
@@ -72,9 +69,7 @@ describe("parseStatus", () => {
 	});
 
 	test("treats an unborn branch as having no head", () => {
-		const status = parseStatus(
-			nulRecords("# branch.oid (initial)", "# branch.head main"),
-		);
+		const status = parseStatus(nulRecords("# branch.oid (initial)", "# branch.head main"));
 
 		expect(status.branch).toBe("main");
 		expect(status.head).toBeNull();

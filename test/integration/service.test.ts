@@ -130,7 +130,9 @@ describe("listRepos and removeRepo", () => {
 		const listed = await service.listRepos();
 		expect(listed.ok).toBe(true);
 		if (!listed.ok) return;
-		expect(listed.value).toEqual([{ id, name: "repo", path: normalizeTopLevel(await realpath(repo)) }]);
+		expect(listed.value).toEqual([
+			{ id, name: "repo", path: normalizeTopLevel(await realpath(repo)) },
+		]);
 
 		const removed = await service.removeRepo(id);
 		expect(removed.ok).toBe(true);

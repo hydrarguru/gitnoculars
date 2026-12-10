@@ -5,12 +5,12 @@ current docs at <https://docs.electrobun.dev>.
 
 ## Versions in use
 
-| Piece | Version | Source |
-|---|---|---|
-| Electrobun | 2.0.8 | pinned in `hutch.config.ts`, template `react-tailwind-vite` |
-| Hutch | 0.31.0 | `hutch --version` after install |
-| Bundled Bun toolchain | 1.4.4 | installed by Hutch on first run |
-| Template | `react-tailwind-vite` (React 18, Tailwind 4, Vite 7) | `hutch electrobun init --template=react-tailwind-vite` |
+| Piece                 | Version                                              | Source                                                      |
+| --------------------- | ---------------------------------------------------- | ----------------------------------------------------------- |
+| Electrobun            | 2.0.8                                                | pinned in `hutch.config.ts`, template `react-tailwind-vite` |
+| Hutch                 | 0.31.0                                               | `hutch --version` after install                             |
+| Bundled Bun toolchain | 1.4.4                                                | installed by Hutch on first run                             |
+| Template              | `react-tailwind-vite` (React 18, Tailwind 4, Vite 7) | `hutch electrobun init --template=react-tailwind-vite`      |
 
 ## Getting started (current commands)
 

@@ -1,0 +1,13 @@
+{
+	"useTabs": true,
+	"printWidth": 100,
+	"ignorePatterns": [
+		"docs/handoff.md",
+		"llms.txt",
+		"hutch.lock",
+		"assets/**",
+		"icon.iconset/**",
+		"build/**",
+		"dist/**"
+	]
+}
