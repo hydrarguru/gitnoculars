@@ -61,10 +61,6 @@ export function selectBranches(rows: RawRefRow[]): BranchEntry[] {
 	return branches;
 }
 
-export function isKnownBranch(branches: BranchEntry[], name: string): boolean {
-	return branches.some((branch) => branch.name === name);
-}
-
 export function switchArgs(branch: BranchEntry): string[] {
 	return branch.kind === "remote"
 		? ["switch", "--track", branch.name]

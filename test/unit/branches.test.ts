@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import type { BranchEntry } from "../../src/shared/types";
 import {
 	type RawRefRow,
-	isKnownBranch,
 	parseForEachRef,
 	selectBranches,
 	switchArgs,
@@ -54,24 +53,6 @@ describe("selectBranches", () => {
 	test("drops symbolic remote refs such as origin/HEAD", () => {
 		const branches = selectBranches(rows);
 		expect(branches.some((branch) => branch.name === "origin/HEAD")).toBe(false);
-	});
-});
-
-describe("isKnownBranch", () => {
-	const branches: BranchEntry[] = [
-		{ name: "main", kind: "local", current: true, upstream: "origin/main", head: "c4eeea8" },
-		{ name: "origin/team/x", kind: "remote", current: false, upstream: null, head: "2222222" },
-	];
-
-	test("accepts an exact listed branch", () => {
-		expect(isKnownBranch(branches, "main")).toBe(true);
-		expect(isKnownBranch(branches, "origin/team/x")).toBe(true);
-	});
-
-	test("rejects anything that was not listed", () => {
-		expect(isKnownBranch(branches, "feature")).toBe(false);
-		expect(isKnownBranch(branches, "--force")).toBe(false);
-		expect(isKnownBranch(branches, "main ")).toBe(false);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { diffArgs } from "../../src/bun/diff";
+import { diffArgs, trimToLastLine } from "../../src/bun/diff";
 
 describe("diffArgs", () => {
 	test("uses a plain worktree diff for working changes", () => {
@@ -34,5 +34,15 @@ describe("diffArgs", () => {
 			expect(args).toContain("--no-color");
 			expect(args).toContain("--no-ext-diff");
 		}
+	});
+});
+
+describe("trimToLastLine", () => {
+	test("drops a partial trailing line", () => {
+		expect(trimToLastLine("a\nb\npartial")).toBe("a\nb\n");
+	});
+
+	test("keeps text that already ends on a line", () => {
+		expect(trimToLastLine("a\nb\n")).toBe("a\nb\n");
 	});
 });

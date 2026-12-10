@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
+import { trackedChangeCount } from "../shared/changes";
 import type { BranchEntry, ChangedFile, DiffMode, RepoRef, RepoStatus } from "../shared/types";
 import { api } from "./api";
 import { DiffView, type DiffState } from "./DiffView";
@@ -11,6 +12,7 @@ import {
 	relativeTime,
 } from "./format";
 import { Badge, Spinner } from "./StatusBadge";
+import { FOCUS_RING, PRIMARY_BUTTON, SECONDARY_BUTTON, syncTone } from "./ui";
 
 const DIFF_TABS: { mode: DiffMode; label: string }[] = [
 	{ mode: "working", label: "Working" },
@@ -18,13 +20,6 @@ const DIFF_TABS: { mode: DiffMode; label: string }[] = [
 	{ mode: "incoming", label: "Incoming" },
 	{ mode: "outgoing", label: "Outgoing" },
 ];
-
-const PRIMARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-const SECONDARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-const FOCUS_RING =
-	"focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
 
 const FILE_LETTER_CLASSES: Record<ChangedFile["kind"], string> = {
 	tracked:
@@ -34,12 +29,6 @@ const FILE_LETTER_CLASSES: Record<ChangedFile["kind"], string> = {
 	conflicted:
 		"border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300",
 };
-
-function syncTone(status: RepoStatus): "neutral" | "warning" | "info" {
-	if ((status.behind ?? 0) > 0) return "warning";
-	if ((status.ahead ?? 0) > 0) return "info";
-	return "neutral";
-}
 
 export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void }) {
 	const [status, setStatus] = useState<RepoStatus | null>(null);
@@ -71,7 +60,6 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 			setStatus(result.value);
 			setStatusError(null);
 		} else {
-			setStatus(null);
 			setStatusError(result.error.message);
 		}
 	}, [repo.id]);
@@ -128,19 +116,14 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	}, [refreshStatus, refreshBranches, loadDiff]);
 
 	useEffect(() => {
-		const onFocus = () => {
-			void refreshStatus();
-		};
+		const onFocus = () => void reload();
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
-	}, [refreshStatus]);
+	}, [reload]);
 
 	const currentLocalBranch =
 		branches?.find((branch) => branch.current && branch.kind === "local")?.name ?? "";
-	const trackedChanges =
-		status === null
-			? 0
-			: status.changes.staged + status.changes.modified + status.changes.conflicted;
+	const trackedChanges = status === null ? 0 : trackedChangeCount(status.changes);
 	const branchLocked = trackedChanges > 0;
 	const branchPickerDisabled =
 		switching || branchLocked || branches === null || statusLoading || status === null;
@@ -413,7 +396,10 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 
 						<div className="min-w-0 rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
 							<div className="min-w-0 overflow-x-auto p-2">
-								<DiffView state={diffs[diffMode]} />
+								<DiffView
+									state={diffs[diffMode]}
+									untracked={diffMode === "working" ? (status?.changes.untracked ?? 0) : 0}
+								/>
 							</div>
 						</div>
 					</section>

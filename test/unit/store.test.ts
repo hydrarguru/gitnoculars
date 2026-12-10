@@ -102,3 +102,19 @@ describe("RepoStore", () => {
 		expect(parsed.repos).toHaveLength(1);
 	});
 });
+
+describe("RepoStore concurrent writes", () => {
+	test("keeps every removal when removes overlap", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const ids: string[] = [];
+		for (const path of ["/work/a", "/work/b", "/work/c"]) {
+			const added = await store.add(path);
+			if (added.ok) ids.push(added.value.id);
+		}
+
+		await Promise.all([store.remove(ids[0] as string), store.remove(ids[1] as string)]);
+
+		const listed = await store.list();
+		expect(listed.ok && listed.value.map((repo) => repo.path)).toEqual(["/work/c"]);
+	});
+});

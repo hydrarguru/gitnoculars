@@ -28,10 +28,6 @@ export function repoName(path: string, platform: NodeJS.Platform = process.platf
 	return basename(normalizeTopLevel(path, platform));
 }
 
-export function ok<T>(value: T): Result<T> {
-	return { ok: true, value };
-}
-
 export function fail(code: ErrorCode, message: string): Result<never> {
 	return { ok: false, error: { code, message } };
 }

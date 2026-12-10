@@ -5,9 +5,7 @@ import { api } from "./api";
 import { Overview } from "./Overview";
 import { RepoDetail } from "./RepoDetail";
 import { Spinner } from "./StatusBadge";
-
-const PRIMARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+import { PRIMARY_BUTTON } from "./ui";
 
 function CenteredPanel({ children }: { children: ReactNode }) {
 	return (

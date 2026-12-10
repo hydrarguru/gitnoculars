@@ -18,7 +18,7 @@ const DIFF_OPTIONS = {
 	colorScheme: ColorSchemeType.AUTO,
 };
 
-export function DiffView({ state }: { state?: DiffState }) {
+export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracked?: number }) {
 	const html = useMemo(() => {
 		if (state?.result === undefined || state.result.patch.trim().length === 0) return "";
 		return renderDiffHtml(state.result.patch, DIFF_OPTIONS);
@@ -45,7 +45,11 @@ export function DiffView({ state }: { state?: DiffState }) {
 		return (
 			<div>
 				{state.result?.truncated === true && <TruncatedNotice />}
-				<p className="px-3 py-6 text-sm text-neutral-500 dark:text-neutral-400">No changes</p>
+				<p className="px-3 py-6 text-sm text-neutral-500 dark:text-neutral-400">
+					{untracked > 0
+						? `No diff to show. ${untracked} untracked ${untracked === 1 ? "file is" : "files are"} not included in diffs.`
+						: "No changes"}
+				</p>
 			</div>
 		);
 	}

@@ -1,5 +1,7 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { trackedChangeCount } from "../shared/changes";
+import { mapWithConcurrency } from "../shared/concurrency";
 import { fail, normalizeTopLevel, repoName } from "../shared/paths";
 import type {
 	AppFailure,
@@ -14,7 +16,7 @@ import type {
 	Result,
 	SwitchResult,
 } from "../shared/types";
-import { isDiffMode, diffArgs } from "./diff";
+import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
 import {
 	FETCH_TIMEOUT_MS,
 	MAX_DIFF_BYTES,
@@ -249,8 +251,7 @@ export class GitnocularsService {
 
 		const status = await this.getStatus(id);
 		if (!status.ok) return status;
-		const trackedChanges =
-			status.value.changes.staged + status.value.changes.modified + status.value.changes.conflicted;
+		const trackedChanges = trackedChangeCount(status.value.changes);
 		if (trackedChanges > 0) {
 			return fail(
 				"dirty_tree",
@@ -322,7 +323,11 @@ export class GitnocularsService {
 
 		return {
 			ok: true,
-			value: { mode, patch: output.stdout, truncated: output.truncated },
+			value: {
+				mode,
+				patch: output.truncated ? trimToLastLine(output.stdout) : output.stdout,
+				truncated: output.truncated,
+			},
 		};
 	}
 }
@@ -345,23 +350,4 @@ export function classifyGitFailure(
 		};
 	}
 	return { code: fallback, message: firstLine(stderr) || "git exited with an error." };
-}
-
-async function mapWithConcurrency<T, R>(
-	items: T[],
-	limit: number,
-	task: (item: T) => Promise<R>,
-): Promise<R[]> {
-	const results: R[] = [];
-	let next = 0;
-	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		for (;;) {
-			const index = next;
-			next += 1;
-			if (index >= items.length) return;
-			results[index] = await task(items[index] as T);
-		}
-	});
-	await Promise.all(workers);
-	return results;
 }

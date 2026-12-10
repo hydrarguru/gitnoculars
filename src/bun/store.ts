@@ -39,6 +39,8 @@ function storeFailure(message: string): Result<never> {
 }
 
 export class RepoStore {
+	private queue: Promise<unknown> = Promise.resolve();
+
 	constructor(
 		private readonly filePath: string,
 		readonly platform: NodeJS.Platform = process.platform,
@@ -73,7 +75,21 @@ export class RepoStore {
 		return { ok: true, value: parsed.repos };
 	}
 
-	async add(path: string): Promise<Result<StoredRepo>> {
+	private serialize<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.queue.then(task, task);
+		this.queue = run.catch(() => {});
+		return run;
+	}
+
+	add(path: string): Promise<Result<StoredRepo>> {
+		return this.serialize(() => this.addNow(path));
+	}
+
+	remove(id: string): Promise<Result<void>> {
+		return this.serialize(() => this.removeNow(id));
+	}
+
+	private async addNow(path: string): Promise<Result<StoredRepo>> {
 		const listed = await this.list();
 		if (!listed.ok) return listed;
 
@@ -93,7 +109,7 @@ export class RepoStore {
 		return { ok: true, value: repo };
 	}
 
-	async remove(id: string): Promise<Result<void>> {
+	private async removeNow(id: string): Promise<Result<void>> {
 		const listed = await this.list();
 		if (!listed.ok) return listed;
 

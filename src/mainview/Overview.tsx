@@ -11,7 +11,9 @@ import {
 	type RepoSortRow,
 	type SortMode,
 } from "./format";
+import { mapWithConcurrency } from "../shared/concurrency";
 import { Badge, Spinner } from "./StatusBadge";
+import { PRIMARY_BUTTON, ROW_FOCUS, SECONDARY_BUTTON, SMALL_BUTTON, syncTone } from "./ui";
 
 interface RowState {
 	loading: boolean;
@@ -26,43 +28,11 @@ interface Row extends RepoSortRow {
 }
 
 const STATUS_CONCURRENCY = 3;
-
-const PRIMARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-const SECONDARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-const SMALL_BUTTON =
-	"inline-flex items-center justify-center gap-1 rounded border border-neutral-300 bg-white px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-const ROW_FOCUS =
-	"focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
-
-async function forEachWithLimit<T>(
-	items: readonly T[],
-	limit: number,
-	task: (item: T) => Promise<void>,
-): Promise<void> {
-	let next = 0;
-	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		for (;;) {
-			const index = next;
-			next += 1;
-			const item = items[index];
-			if (item === undefined) return;
-			await task(item);
-		}
-	});
-	await Promise.all(workers);
-}
+const FOCUS_REFRESH_MIN_MS = 30_000;
 
 function changeTone(status: RepoStatus): "success" | "warning" | "danger" {
 	if (status.changes.conflicted > 0) return "danger";
 	return status.changes.total > 0 ? "warning" : "success";
-}
-
-function syncTone(status: RepoStatus): "neutral" | "warning" | "info" {
-	if ((status.behind ?? 0) > 0) return "warning";
-	if ((status.ahead ?? 0) > 0) return "info";
-	return "neutral";
 }
 
 export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }) {
@@ -80,6 +50,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 
 	const reposRef = useRef<RepoRef[] | null>(null);
 	const rowTokens = useRef(new Map<RepoId, number>());
+	const lastRefreshAt = useRef(0);
 
 	const loadStatus = useCallback(async (repo: RepoRef) => {
 		const token = (rowTokens.current.get(repo.id) ?? 0) + 1;
@@ -102,6 +73,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 
 	const refreshStatuses = useCallback(
 		async (list: readonly RepoRef[]) => {
+			lastRefreshAt.current = Date.now();
 			setStatuses((previous) => {
 				const next: Record<RepoId, RowState> = {};
 				for (const repo of list) {
@@ -109,7 +81,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 				}
 				return next;
 			});
-			await forEachWithLimit(list, STATUS_CONCURRENCY, loadStatus);
+			await mapWithConcurrency(list, STATUS_CONCURRENCY, loadStatus);
 		},
 		[loadStatus],
 	);
@@ -139,7 +111,8 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	useEffect(() => {
 		const onFocus = () => {
 			const list = reposRef.current;
-			if (list !== null) void refreshStatuses(list);
+			if (list === null || Date.now() - lastRefreshAt.current < FOCUS_REFRESH_MIN_MS) return;
+			void refreshStatuses(list);
 		};
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
