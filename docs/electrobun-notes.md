@@ -1,0 +1,125 @@
+# Electrobun notes
+
+Findings from building Gitnoculars. Verified against installed tooling and the
+current docs at <https://docs.electrobun.dev>.
+
+## Versions in use
+
+| Piece | Version | Source |
+|---|---|---|
+| Electrobun | 2.0.8 | pinned in `hutch.config.ts`, template `react-tailwind-vite` |
+| Hutch | 0.31.0 | `hutch --version` after install |
+| Bundled Bun toolchain | 1.4.4 | installed by Hutch on first run |
+| Template | `react-tailwind-vite` (React 18, Tailwind 4, Vite 7) | `hutch electrobun init --template=react-tailwind-vite` |
+
+## Getting started (current commands)
+
+The handoff's older commands no longer match Electrobun 2.x. What works today:
+
+```
+curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh   # installs ~/.hutch/bin/hutch
+hutch electrobun init <name> --template=react-tailwind-vite
+cd <name>
+hutch run install
+hutch run dev
+```
+
+- `bun start` is gone. The template's `hutch.config.ts` defines `start`, `dev`,
+  `dev:hmr`, `build`, and `build:canary` tasks.
+- `bunx electrobun init` is still documented, but it failed here with
+  `hutch: refusing to claim an unmarked Hutch home...` after a partially written
+  `~/.hutch` cache. Removing the fresh cache and installing Hutch through the
+  official script fixed it. Record: the npm bootstrap and a concurrently
+  installed global Hutch can collide on the Hutch home.
+- `hutch run dev` builds and launches, then watches. It takes about 5 seconds
+  from cold start.
+- The template warns `macOS icon source not found: <project>/icon.iconset` until
+  an icon exists; the dev build still launches.
+
+## Project layout
+
+```
+src/bun/index.ts        Bun main process (windows, native APIs, RPC handlers)
+src/mainview/           webview UI (React + Tailwind + Vite)
+electrobun.config.ts    app identity, entrypoints, per-OS build options
+hutch.config.ts         scripts, exact Electrobun pin, install tasks
+hutch.lock              Hutch's lockfile (Hutch's built-in resolver)
+```
+
+Views are copied into the bundle and load from `views://mainview/index.html`.
+In dev with HMR the window loads `http://localhost:5173` instead; the template's
+`getMainViewUrl` probes the Vite server when `Updater.localInfo.channel()` is
+`dev`.
+
+## RPC
+
+Both sides use one shared, typed schema. The Bun side builds the handler set with
+`defineElectrobunRPC<Schema, "bun">("bun", { handlers })` and passes the result
+as `rpc` to `new BrowserWindow(...)`. The webview instantiates the mirror:
+
+```
+new Electroview({ rpc: defineElectrobunRPC<Schema, "webview">("webview", { handlers: {} }) })
+```
+
+Requests declared under `bun.requests` are callable from the webview as
+`rpc.request.<name>(params)`; requests declared under `webview.requests` are
+callable from Bun. The default per-request timeout is 1000 ms, so long git calls
+need a larger `maxRequestTime` (Gitnoculars sets it per request).
+
+## Native APIs used
+
+- `Utils.openFileDialog({ canChooseDirectory: true, canChooseFiles: false,
+  allowsMultipleSelection: true })` returns absolute directory paths.
+- `Utils.paths.userData` resolves to the per-user app data directory
+  (Application Support on macOS, `%APPDATA%` on Windows, `XDG_CONFIG_HOME` or
+  `~/.config` on Linux), namespaced by the app identifier.
+- `Utils.showMessageBox` is available for blocking dialogs; Gitnoculars only
+  needs it indirectly through the git-not-found screen, so it is not used yet.
+
+## Platform status
+
+The current cross-platform guide lists macOS 14+ (WKWebView), Windows x64 and
+ARM64 (WebView2), and Linux x64 and ARM64 (GTK WebKit 4.1). The guide no longer
+marks Windows as beta. Builds are produced on the target OS; same-OS
+cross-architecture builds are supported for Bun main processes.
+
+Linux runtime packages documented for GTK builds: `libgtk-3-0`,
+`libwebkit2gtk-4.1-0`, `libayatana-appindicator3-1`, `librsvg2` (Debian/Ubuntu).
+
+Verified here: the scaffold launches and renders on macOS 27.2.1 (arm64).
+Not verified here: Windows and Linux launches. There is no Windows or Linux
+machine in this environment, so the remaining cross-platform confirmation
+belongs to the CI matrix (`.github/workflows/ci.yml`). Treat the cross-platform
+claim as unproven until that matrix runs.
+
+## Icons and packaging
+
+`electrobun.config.ts` icon keys:
+
+```
+build.mac.icons: "icon.iconset"   // .iconset directory, or a .icon from Icon Composer
+build.win.icon: "assets/icon.ico" // .ico or .png (Hutch converts PNG)
+build.linux.icon: "assets/icon.png"
+```
+
+macOS `.iconset` needs 16, 32, 128, 256, and 512 px PNGs plus @2x variants.
+`iconutil` converts the set. `actool` (for `.icon`) needs full Xcode.
+
+Apps are unsigned in development. `build.mac.codesign` and
+`build.mac.notarize` default off; keeping them off avoids requiring signing
+credentials for local builds.
+
+## Friction log
+
+- Interactive `hutch electrobun init` requires a TTY; the non-interactive form
+  needs `--template=<name>`. There is no `init --help`, and unknown options fail
+  with an opaque `UnknownInitOption`.
+- `hutch electrobun init` always needs network access; templates are not cached.
+- Hutch never runs package lifecycle scripts. Dependencies that need
+  `postinstall` (native modules) cannot be installed without selecting an
+  external package manager in `hutch.config.ts`. Gitnoculars keeps to pure-JS
+  dependencies, so this is not an issue.
+- Dev builds print the macOS icon warning on every launch until an icon exists.
+- The generated `.hutch/` devkit carries the TypeScript config and the browser
+  aliases; it is generated, gitignored, and rebuilt by `hutch electrobun
+  prepare` (which `dev` and `build` run implicitly).
