@@ -39,4 +39,3 @@ npx oxfmt --check .
 The test suite runs unit tests for parsers and validation, plus integration
 tests against real throwaway git repositories (bare remotes, ahead/behind,
 diverged, detached HEAD, worktrees, missing paths, oversized and binary diffs).
-
