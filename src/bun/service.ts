@@ -6,6 +6,7 @@ import { fail, normalizeTopLevel, repoName } from "../shared/paths";
 import type {
 	AppFailure,
 	BranchEntry,
+	CommitLog,
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
@@ -16,6 +17,8 @@ import type {
 	Result,
 	SwitchResult,
 } from "../shared/types";
+import { COMMIT_PAGE_SIZE, commitLogArgs, parseLog } from "./commits";
+import { commitWebUrl, remoteWebUrl } from "./remote";
 import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
 import {
 	FETCH_TIMEOUT_MS,
@@ -231,6 +234,88 @@ export class GitnocularsService {
 		}
 
 		return { ok: true, value: selectBranches(parseForEachRef(output.stdout)) };
+	}
+
+	private async originUrl(repo: StoredRepo, runner: GitRunner): Promise<string | null> {
+		const output = await runner.run(["config", "--get", "remote.origin.url"], {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (output.timedOut || output.exitCode !== 0) return null;
+		const [url = ""] = output.stdout.trim().split(/\r?\n/, 1);
+		return url.length > 0 ? url : null;
+	}
+
+	async listCommits(id: RepoId, offset = 0): Promise<Result<CommitLog>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const head = await runner.run(["rev-parse", "--verify", "--quiet", "HEAD"], {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (head.timedOut) {
+			return fail("timeout", `Reading ${repo.path} timed out after ${READ_TIMEOUT_MS / 1000} s.`);
+		}
+		if (head.exitCode !== 0) {
+			return { ok: true, value: { commits: [], hasMore: false } };
+		}
+
+		const skip = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
+		const output = await runner.run(commitLogArgs(skip), {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`Listing commits timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
+		}
+
+		const commits = parseLog(output.stdout);
+		const hasMore = commits.length > COMMIT_PAGE_SIZE;
+		return {
+			ok: true,
+			value: {
+				commits: hasMore ? commits.slice(0, COMMIT_PAGE_SIZE) : commits,
+				hasMore,
+			},
+		};
+	}
+
+	async getCommitUrl(id: RepoId, hash: string): Promise<Result<string>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		if (!/^[0-9a-f]{7,64}$/i.test(hash)) {
+			return fail("invalid_commit", `"${hash}" is not a commit hash.`);
+		}
+
+		const { repo, runner } = resolved.value;
+		const url = commitWebUrl(await this.originUrl(repo, runner), hash);
+		if (url === null) {
+			return fail("no_web_remote", "This repository has no web remote to open commits on.");
+		}
+		return { ok: true, value: url };
+	}
+
+	async getRemoteUrl(id: RepoId): Promise<Result<string>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const url = remoteWebUrl(await this.originUrl(repo, runner));
+		if (url === null) {
+			return fail("no_web_remote", "This repository has no web remote to open in a browser.");
+		}
+		return { ok: true, value: url };
 	}
 
 	async switchBranch(id: RepoId, branch: string): Promise<Result<SwitchResult>> {

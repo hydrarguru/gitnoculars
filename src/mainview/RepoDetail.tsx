@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { trackedChangeCount } from "../shared/changes";
-import type { BranchEntry, ChangedFile, DiffMode, RepoRef, RepoStatus } from "../shared/types";
+import type {
+	BranchEntry,
+	ChangedFile,
+	CommitEntry,
+	DiffMode,
+	RepoRef,
+	RepoStatus,
+} from "../shared/types";
 import { api } from "./api";
 import { DiffView, type DiffState } from "./DiffView";
 import {
@@ -12,8 +19,16 @@ import {
 	relativeTime,
 } from "./format";
 import { Icon } from "./Icon";
+import { RemoveButton } from "./RemoveButton";
 import { Badge, Spinner } from "./StatusBadge";
-import { NOTICE_ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON, SELECT_FIELD, syncTone } from "./ui";
+import {
+	NOTICE_ERROR,
+	PRIMARY_BUTTON,
+	SECONDARY_BUTTON,
+	SELECT_FIELD,
+	SMALL_BUTTON,
+	syncTone,
+} from "./ui";
 
 const DIFF_TABS: { mode: DiffMode; label: string }[] = [
 	{ mode: "working", label: "Working" },
@@ -34,6 +49,11 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	const [statusError, setStatusError] = useState<string | null>(null);
 	const [branches, setBranches] = useState<BranchEntry[] | null>(null);
 	const [branchesError, setBranchesError] = useState<string | null>(null);
+	const [commits, setCommits] = useState<CommitEntry[] | null>(null);
+	const [commitsLoading, setCommitsLoading] = useState(true);
+	const [commitsError, setCommitsError] = useState<string | null>(null);
+	const [hasMoreCommits, setHasMoreCommits] = useState(false);
+	const [loadingMoreCommits, setLoadingMoreCommits] = useState(false);
 	const [switching, setSwitching] = useState(false);
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	const [fetching, setFetching] = useState(false);
@@ -43,6 +63,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 
 	const statusToken = useRef(0);
 	const branchToken = useRef(0);
+	const commitToken = useRef(0);
 	const diffTokens = useRef(new Map<DiffMode, number>());
 
 	const refreshStatus = useCallback(async () => {
@@ -77,6 +98,43 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 		}
 	}, [repo.id]);
 
+	const refreshCommits = useCallback(async () => {
+		const token = commitToken.current + 1;
+		commitToken.current = token;
+		setCommitsLoading(true);
+
+		const result = await api.listCommits(repo.id, 0);
+		if (commitToken.current !== token) return;
+
+		setCommitsLoading(false);
+		if (result.ok) {
+			setCommits(result.value.commits);
+			setHasMoreCommits(result.value.hasMore);
+			setCommitsError(null);
+		} else {
+			setCommitsError(result.error.message);
+		}
+	}, [repo.id]);
+
+	const loadMoreCommits = useCallback(async () => {
+		if (commits === null || loadingMoreCommits || commitsLoading) return;
+
+		const token = commitToken.current;
+		setLoadingMoreCommits(true);
+		const result = await api.listCommits(repo.id, commits.length);
+		setLoadingMoreCommits(false);
+		if (commitToken.current !== token) return;
+
+		if (!result.ok) {
+			setCommitsError(result.error.message);
+			return;
+		}
+
+		setCommitsError(null);
+		setCommits((previous) => [...(previous ?? []), ...result.value.commits]);
+		setHasMoreCommits(result.value.hasMore);
+	}, [commits, commitsLoading, loadingMoreCommits, repo.id]);
+
 	const loadDiff = useCallback(
 		async (mode: DiffMode) => {
 			const token = (diffTokens.current.get(mode) ?? 0) + 1;
@@ -103,15 +161,16 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 
 	const reload = useCallback(async () => {
 		resetDiffs();
-		await Promise.all([refreshStatus(), refreshBranches()]);
+		await Promise.all([refreshStatus(), refreshBranches(), refreshCommits()]);
 		void loadDiff(diffMode);
-	}, [resetDiffs, refreshStatus, refreshBranches, loadDiff, diffMode]);
+	}, [resetDiffs, refreshStatus, refreshBranches, refreshCommits, loadDiff, diffMode]);
 
 	useEffect(() => {
 		void refreshStatus();
 		void refreshBranches();
+		void refreshCommits();
 		void loadDiff("working");
-	}, [refreshStatus, refreshBranches, loadDiff]);
+	}, [refreshStatus, refreshBranches, refreshCommits, loadDiff]);
 
 	useEffect(() => {
 		const onFocus = () => void reload();
@@ -140,9 +199,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 			return;
 		}
 
-		resetDiffs();
-		await Promise.all([refreshStatus(), refreshBranches()]);
-		void loadDiff(diffMode);
+		await reload();
 	}
 
 	async function handleFetch() {
@@ -156,9 +213,19 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 			return;
 		}
 
-		resetDiffs();
-		await Promise.all([refreshStatus(), refreshBranches()]);
-		void loadDiff(diffMode);
+		await reload();
+	}
+
+	async function handleOpenCommit(hash: string) {
+		setActionError(null);
+		const result = await api.openCommit(repo.id, hash);
+		if (!result.ok) setActionError(result.error.message);
+	}
+
+	async function handleOpenRemote() {
+		setActionError(null);
+		const result = await api.openRemote(repo.id);
+		if (!result.ok) setActionError(result.error.message);
 	}
 
 	async function handleRemove() {
@@ -194,13 +261,14 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 							</p>
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
+							<RemoveButton name={repo.name} onConfirm={() => void handleRemove()} />
 							<button
 								type="button"
-								className={`${SECONDARY_BUTTON} text-error`}
-								onClick={() => void handleRemove()}
+								className={SECONDARY_BUTTON}
+								onClick={() => void handleOpenRemote()}
 							>
-								<Icon name="trash" />
-								Remove
+								<Icon name="external" />
+								Open remote
 							</button>
 							<button type="button" className={SECONDARY_BUTTON} onClick={() => void reload()}>
 								<Icon name="refresh" />
@@ -311,49 +379,128 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 				)}
 
 				<div className="grid gap-6 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
-					<section className="min-w-0 self-start">
-						<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
-							<h2>Changed files</h2>
-							<span className="text-sm text-muted tabular-nums">
-								{statusLoading && status === null ? "" : files.length}
-							</span>
-						</div>
-
-						{statusError !== null ? (
-							<p role="alert" className={NOTICE_ERROR}>
-								{statusError}
-							</p>
-						) : statusLoading && status === null ? (
-							<div className="flex items-center gap-2 py-2 text-sm text-muted">
-								<Spinner label="Loading changed files" />
-								Loading…
+					<div className="min-w-0 space-y-6 self-start">
+						<section className="min-w-0">
+							<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+								<h2>Changed files</h2>
+								<span className="text-sm text-muted tabular-nums">
+									{statusLoading && status === null ? "" : files.length}
+								</span>
 							</div>
-						) : files.length === 0 ? (
-							<p className="py-6 text-sm text-muted">No changes</p>
-						) : (
-							<ul>
-								{files.map((file) => (
-									<li
-										key={`${file.origPath ?? ""}:${file.path}`}
-										className="flex items-start gap-3 border-b border-rule px-1 py-2"
-									>
-										<span
-											aria-hidden="true"
-											className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
+
+							{statusError !== null ? (
+								<p role="alert" className={NOTICE_ERROR}>
+									{statusError}
+								</p>
+							) : statusLoading && status === null ? (
+								<div className="flex items-center gap-2 py-2 text-sm text-muted">
+									<Spinner label="Loading changed files" />
+									Loading…
+								</div>
+							) : files.length === 0 ? (
+								<p className="py-6 text-sm text-muted">No changes</p>
+							) : (
+								<ul>
+									{files.map((file) => (
+										<li
+											key={`${file.origPath ?? ""}:${file.path}`}
+											className="flex items-start gap-3 border-b border-rule px-1 py-2"
 										>
-											{fileStatusLetter(file)}
+											<span
+												aria-hidden="true"
+												className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
+											>
+												{fileStatusLetter(file)}
+											</span>
+											<span
+												className="min-w-0 font-outlier text-xs break-all text-ink-2"
+												title={filePathLabel(file)}
+											>
+												{filePathLabel(file)}
+											</span>
+										</li>
+									))}
+								</ul>
+							)}
+						</section>
+
+						<section aria-labelledby="commits-heading">
+							<div className="mb-2 flex items-baseline justify-between gap-3 border-b border-rule-2 pb-2">
+								<h2 id="commits-heading">Commits</h2>
+								<div className="flex items-center gap-2">
+									{commitsLoading && <Spinner label="Loading commits" />}
+									{commits !== null && commits.length > 0 && (
+										<span className="text-sm text-muted tabular-nums">
+											{commits.length}
+											{hasMoreCommits ? "+" : ""}
 										</span>
-										<span
-											className="min-w-0 font-outlier text-xs break-all text-ink-2"
-											title={filePathLabel(file)}
-										>
-											{filePathLabel(file)}
-										</span>
-									</li>
-								))}
-							</ul>
-						)}
-					</section>
+									)}
+								</div>
+							</div>
+
+							{commitsError !== null && (
+								<p role="alert" className={`mb-3 ${NOTICE_ERROR}`}>
+									{commitsError}
+								</p>
+							)}
+
+							{commits === null ? (
+								commitsLoading && (
+									<div className="flex items-center gap-2 py-3 text-sm text-muted">
+										<Spinner label="Loading commits" />
+										Loading commits…
+									</div>
+								)
+							) : commits.length === 0 ? (
+								<p className="py-4 text-sm text-muted">No commits on this branch yet.</p>
+							) : (
+								<>
+									<ul>
+										{commits.map((commit) => (
+											<li key={commit.hash} className="border-b border-rule py-2">
+												<div className="flex items-baseline gap-2">
+													<button
+														type="button"
+														className="shrink-0 cursor-pointer rounded-input font-outlier text-xs text-muted underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent"
+														title={`Open ${commit.shortHash} in your browser`}
+														aria-label={`Open commit ${commit.shortHash} in your browser`}
+														onClick={() => void handleOpenCommit(commit.hash)}
+													>
+														{commit.shortHash}
+													</button>
+													<span
+														className="min-w-0 flex-1 truncate text-sm text-ink-2"
+														title={commit.subject}
+													>
+														{commit.subject}
+													</span>
+												</div>
+												<p
+													className="mt-0.5 truncate text-xs text-muted"
+													title={new Date(commit.committedAt).toLocaleString()}
+												>
+													{commit.author} · {relativeTime(commit.committedAt)}
+												</p>
+											</li>
+										))}
+									</ul>
+									{hasMoreCommits && (
+										<div className="mt-3">
+											<button
+												type="button"
+												className={SMALL_BUTTON}
+												disabled={loadingMoreCommits || commitsLoading}
+												onClick={() => void loadMoreCommits()}
+											>
+												{loadingMoreCommits && <Spinner label="Loading more commits" />}
+												{loadingMoreCommits ? "Loading…" : "Load more commits"}
+											</button>
+										</div>
+									)}
+								</>
+							)}
+						</section>
+					</div>
 
 					<section className="min-w-0" aria-label="Diff">
 						<div

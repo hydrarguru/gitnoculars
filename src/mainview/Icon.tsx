@@ -3,6 +3,7 @@ const PATHS = {
 	refresh: "M13 3v3.5h-3.5M13 6.5A5 5 0 1 0 13.5 9",
 	download: "M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10",
 	trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5",
+	external: "M9.5 3H13v3.5M13 3L7.5 8.5M11 9.5V13H3V4.5h3.5",
 	back: "M9.5 3.5L5 8l4.5 4.5M5.5 8H13",
 	list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5",
 	grid: "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z",

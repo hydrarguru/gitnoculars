@@ -18,6 +18,9 @@ export type ErrorCode =
 	| "switch_failed"
 	| "diff_failed"
 	| "status_failed"
+	| "invalid_commit"
+	| "no_web_remote"
+	| "open_failed"
 	| "dialog_failed"
 	| "store_failed";
 
@@ -77,6 +80,19 @@ export interface BranchEntry {
 	head: string;
 }
 
+export interface CommitEntry {
+	hash: string;
+	shortHash: string;
+	subject: string;
+	author: string;
+	committedAt: number;
+}
+
+export interface CommitLog {
+	commits: CommitEntry[];
+	hasMore: boolean;
+}
+
 export type DiffMode = "working" | "staged" | "incoming" | "outgoing";
 
 export interface DiffResult {
@@ -112,6 +128,18 @@ export interface AppRPC {
 			fetchRepo: { params: { id: RepoId }; response: Result<void> };
 			fetchAll: { params: {}; response: FetchAllResult };
 			listBranches: { params: { id: RepoId }; response: Result<BranchEntry[]> };
+			listCommits: {
+				params: { id: RepoId; offset: number };
+				response: Result<CommitLog>;
+			};
+			openCommit: {
+				params: { id: RepoId; hash: string };
+				response: Result<void>;
+			};
+			openRemote: {
+				params: { id: RepoId };
+				response: Result<void>;
+			};
 			switchBranch: {
 				params: { id: RepoId; branch: string };
 				response: Result<SwitchResult>;

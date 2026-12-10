@@ -13,6 +13,18 @@ export const SMALL_BUTTON =
 export const QUIET_BUTTON =
 	"inline-flex h-8 items-center justify-center gap-1.5 rounded-input px-2 font-display text-xs font-medium text-muted transition-[background-color,color,transform] duration-(--dur-micro) hover:bg-paper-2 hover:text-ink";
 
+const DANGER_CONTROL =
+	"inline-flex items-center justify-center gap-1.5 rounded-input border font-display font-medium whitespace-nowrap transition-[background-color,color,border-color,transform] duration-(--dur-micro) disabled:cursor-not-allowed disabled:opacity-55";
+
+const DANGER_OUTLINE = `${DANGER_CONTROL} border-error/45 bg-paper text-error hover:-translate-y-px hover:bg-error-wash`;
+
+const DANGER_SOLID = `${DANGER_CONTROL} border-error bg-error text-paper hover:-translate-y-px hover:bg-error/90`;
+
+export const DANGER_BUTTON = `${DANGER_OUTLINE} h-9 px-3.5 text-sm`;
+export const SMALL_DANGER_BUTTON = `${DANGER_OUTLINE} h-8 px-2.5 text-xs`;
+export const DANGER_CONFIRM_BUTTON = `${DANGER_SOLID} h-9 px-3.5 text-sm`;
+export const SMALL_DANGER_CONFIRM_BUTTON = `${DANGER_SOLID} h-8 px-2.5 text-xs`;
+
 export const SELECT_FIELD =
 	"h-9 rounded-input border border-rule-2 bg-paper px-2 text-sm text-ink disabled:cursor-not-allowed disabled:opacity-55";
 

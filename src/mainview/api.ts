@@ -3,6 +3,7 @@ import type {
 	AppEnvironment,
 	AppRPC,
 	BranchEntry,
+	CommitLog,
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
@@ -30,6 +31,11 @@ export const api = {
 	fetchAll: (): Promise<FetchAllResult> => rpc.requestProxy.fetchAll({}),
 	listBranches: (id: RepoId): Promise<Result<BranchEntry[]>> =>
 		rpc.requestProxy.listBranches({ id }),
+	listCommits: (id: RepoId, offset: number): Promise<Result<CommitLog>> =>
+		rpc.requestProxy.listCommits({ id, offset }),
+	openCommit: (id: RepoId, hash: string): Promise<Result<void>> =>
+		rpc.requestProxy.openCommit({ id, hash }),
+	openRemote: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.openRemote({ id }),
 	switchBranch: (id: RepoId, branch: string): Promise<Result<SwitchResult>> =>
 		rpc.requestProxy.switchBranch({ id, branch }),
 	getDiff: (id: RepoId, mode: DiffMode): Promise<Result<DiffResult>> =>

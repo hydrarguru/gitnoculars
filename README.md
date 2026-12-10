@@ -16,6 +16,9 @@ destroys work.
 - Fetch one repo or all repos (three at a time).
 - Switch branches (local branches, and remote-only branches as new tracking
   branches), refused when tracked changes exist.
+- Browse the selected branch's commit history, 50 commits at a time, and open a
+  commit's page on its web remote from the short SHA, or open the repository's
+  own page in the default browser.
 - Read four diffs: working tree, staged, incoming (upstream has, local lacks),
   outgoing (local has, upstream lacks). Diffs are capped at 2 MB and say so.
 - Detached HEAD, missing folders, no upstream, ownership errors, and fetch
@@ -69,10 +72,12 @@ assets/        icon source and generated platform icons
 
 All git access goes through `src/bun/git.ts` with an argument array — never a
 shell string. The app runs only these commands: `rev-parse --show-toplevel`,
-`status --porcelain=v2 --branch`, `fetch --prune`, `for-each-ref`, `switch`
-(local or `--track`), and `diff` in its four modes. Every command has
-`GIT_TERMINAL_PROMPT=0`; read commands also get `GIT_OPTIONAL_LOCKS=0`. Fetch
-times out after 60 s, everything else after 15 s.
+`rev-parse --verify --quiet HEAD`, `status --porcelain=v2 --branch`,
+`fetch --prune`, `for-each-ref`, `log` (recent commits),
+`config --get remote.origin.url`, `switch` (local or `--track`), and `diff` in
+its four modes. Every command has `GIT_TERMINAL_PROMPT=0`; read commands also
+get `GIT_OPTIONAL_LOCKS=0`. Fetch times out after 60 s, everything else after
+15 s.
 
 The repo list is one JSON file in the platform app data directory, reached
 through `Utils.paths.userData`.
@@ -85,7 +90,7 @@ macOS. Packaging keys are in `electrobun.config.ts`.
 
 ## Status
 
-Version 0.1.0. Development has been verified on macOS (window launches, RPC round
+Version 0.2.0. Development has been verified on macOS (window launches, RPC round
 trip works, status parsing and git operations tested against real repos). The CI
 matrix in `.github/workflows/ci.yml` runs tests, lint, format checks, and packaged
 builds on macOS, Windows, and Linux; that matrix has not run yet in this

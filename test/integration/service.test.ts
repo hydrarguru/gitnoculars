@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { MAX_DIFF_BYTES, findGit } from "../../src/bun/git";
+import { COMMIT_PAGE_SIZE } from "../../src/bun/commits";
 import { GitnocularsService } from "../../src/bun/service";
 import { RepoStore } from "../../src/bun/store";
 import { normalizeTopLevel } from "../../src/shared/paths";
@@ -38,7 +39,7 @@ async function createRepo(name = "repo"): Promise<string> {
 }
 
 async function attachRemote(repo: string): Promise<string> {
-	const remote = join(root, "remote.git");
+	const remote = join(root, `${basename(repo)}-remote.git`);
 	await git(root, ["init", "-q", "--bare", remote]);
 	await git(repo, ["remote", "add", "origin", remote]);
 	await git(repo, ["push", "-q", "-u", "origin", "main"]);
@@ -470,14 +471,172 @@ describe("listBranches and switchBranch", () => {
 	});
 });
 
+describe("listCommits", () => {
+	test("lists the selected branch newest first", async () => {
+		const repo = await createRepo();
+		await writeFile(join(repo, "next.txt"), "next\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "second change"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.listCommits(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.commits.map((commit) => commit.subject)).toEqual([
+			"second change",
+			"initial",
+		]);
+		expect(result.value.commits[0]?.hash).toHaveLength(40);
+		expect(result.value.commits[0]?.shortHash).toHaveLength(7);
+		expect(result.value.commits[0]?.author).toBe("Test");
+		expect(result.value.commits[0]?.committedAt).toBeGreaterThan(0);
+		expect(result.value.hasMore).toBe(false);
+	});
+
+	test("follows the branch that is currently selected", async () => {
+		const repo = await createRepo();
+		await git(repo, ["switch", "-q", "-c", "side"]);
+		await writeFile(join(repo, "side.txt"), "side\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "side work"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const onSide = await service.listCommits(id);
+		expect(onSide.ok).toBe(true);
+		if (onSide.ok) {
+			expect(onSide.value.commits.map((commit) => commit.subject)).toEqual([
+				"side work",
+				"initial",
+			]);
+		}
+
+		const switched = await service.switchBranch(id, "main");
+		expect(switched.ok).toBe(true);
+
+		const onMain = await service.listCommits(id);
+		expect(onMain.ok).toBe(true);
+		if (!onMain.ok) return;
+		expect(onMain.value.commits.map((commit) => commit.subject)).toEqual(["initial"]);
+	});
+
+	test("returns an empty list for a repository without commits", async () => {
+		const repo = join(root, "empty");
+		await mkdir(repo, { recursive: true });
+		await git(repo, ["init", "-q", "-b", "main"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.listCommits(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value).toEqual({ commits: [], hasMore: false });
+	});
+
+	test("pages older commits", async () => {
+		const repo = await createRepo();
+		for (let index = 1; index <= COMMIT_PAGE_SIZE; index += 1) {
+			await git(repo, ["commit", "-q", "--allow-empty", "-m", `commit ${index}`]);
+		}
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const first = await service.listCommits(id);
+
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+		expect(first.value.commits).toHaveLength(COMMIT_PAGE_SIZE);
+		expect(first.value.hasMore).toBe(true);
+
+		const second = await service.listCommits(id, COMMIT_PAGE_SIZE);
+
+		expect(second.ok).toBe(true);
+		if (!second.ok) return;
+		expect(second.value.commits).toHaveLength(1);
+		expect(second.value.commits[0]?.subject).toBe("initial");
+		expect(second.value.hasMore).toBe(false);
+	});
+});
+
+describe("getCommitUrl", () => {
+	test("returns the origin's commit URL", async () => {
+		const repo = await createRepo();
+		const hash = (await git(repo, ["rev-parse", "HEAD"])).trim();
+		await git(repo, ["remote", "add", "origin", "https://github.com/owner/repo.git"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitUrl(id, hash);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value).toBe(`https://github.com/owner/repo/commit/${hash}`);
+	});
+
+	test("explains when no web remote is configured", async () => {
+		const repo = await createRepo();
+		const hash = (await git(repo, ["rev-parse", "HEAD"])).trim();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitUrl(id, hash);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("no_web_remote");
+	});
+
+	test("rejects a value that is not a commit hash", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitUrl(id, "not-a-hash");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_commit");
+	});
+});
+
+describe("getRemoteUrl", () => {
+	test("returns the origin's web URL", async () => {
+		const repo = await createRepo();
+		await git(repo, ["remote", "add", "origin", "git@gitlab.com:group/repo.git"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getRemoteUrl(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value).toBe("https://gitlab.com/group/repo");
+	});
+
+	test("explains when no web remote is configured", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getRemoteUrl(id);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("no_web_remote");
+	});
+});
+
 describe("getDiff", () => {
 	async function serviceWithRepo() {
 		const repo = await createRepo();
-		await attachRemote(repo);
+		const remote = await attachRemote(repo);
 		await git(repo, ["fetch", "-q", "origin"]);
 		const service = await makeService();
 		const id = await addRepo(service, repo);
-		return { service, id, repo };
+		return { service, id, repo, remote };
 	}
 
 	test("shows working tree changes", async () => {
@@ -505,8 +664,7 @@ describe("getDiff", () => {
 	});
 
 	test("shows incoming changes from upstream", async () => {
-		const { service, id, repo } = await serviceWithRepo();
-		const remote = join(root, "remote.git");
+		const { service, id, repo, remote } = await serviceWithRepo();
 		const other = join(root, "other");
 		await git(root, ["clone", "-q", "-b", "main", remote, other]);
 		await writeFile(join(other, "incoming.txt"), "from upstream\n");

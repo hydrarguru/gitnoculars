@@ -8,6 +8,14 @@ export interface RpcContext {
 	environment: AppEnvironment;
 }
 
+async function openExternalResult(url: Result<string>): Promise<Result<void>> {
+	if (!url.ok) return url;
+	if (!Utils.openExternal(url.value)) {
+		return fail("open_failed", `Could not open ${url.value} in the default browser.`);
+	}
+	return { ok: true, value: undefined };
+}
+
 export function createAppRpc({ service, environment }: RpcContext) {
 	return defineElectrobunRPC<AppRPC, "bun">("bun", {
 		maxRequestTime: 10 * 60 * 1000,
@@ -39,6 +47,11 @@ export function createAppRpc({ service, environment }: RpcContext) {
 				fetchRepo: ({ id }) => service.fetchRepo(id),
 				fetchAll: () => service.fetchAll(),
 				listBranches: ({ id }) => service.listBranches(id),
+				listCommits: ({ id, offset }) => service.listCommits(id, offset),
+				openCommit: async ({ id, hash }): Promise<Result<void>> =>
+					openExternalResult(await service.getCommitUrl(id, hash)),
+				openRemote: async ({ id }): Promise<Result<void>> =>
+					openExternalResult(await service.getRemoteUrl(id)),
 				switchBranch: ({ id, branch }) => service.switchBranch(id, branch),
 				getDiff: ({ id, mode }) => service.getDiff(id, mode),
 			},

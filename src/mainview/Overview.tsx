@@ -13,12 +13,12 @@ import {
 } from "./format";
 import { mapWithConcurrency } from "../shared/concurrency";
 import { Icon } from "./Icon";
+import { RemoveButton } from "./RemoveButton";
 import { Badge, Spinner } from "./StatusBadge";
 import {
 	NOTICE_ERROR,
 	NOTICE_WARNING,
 	PRIMARY_BUTTON,
-	QUIET_BUTTON,
 	SECONDARY_BUTTON,
 	SELECT_FIELD,
 	SMALL_BUTTON,
@@ -79,19 +79,7 @@ function RowActions({
 				)}
 				{fetching ? "Fetching" : "Fetch"}
 			</button>
-			<button
-				type="button"
-				className={QUIET_BUTTON}
-				aria-label={`Remove ${repo.name}`}
-				title={`Remove ${repo.name}`}
-				onClick={(event) => {
-					event.stopPropagation();
-					onRemove();
-				}}
-			>
-				<Icon name="trash" className="size-3.5" />
-				Remove
-			</button>
+			<RemoveButton name={repo.name} small onConfirm={onRemove} />
 		</div>
 	);
 }

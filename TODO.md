@@ -15,7 +15,7 @@ Deferred from v1, in rough priority order.
 
 ## Features deliberately left out of v1
 
-- Commit log or graph viewer.
+- Commit graph viewer.
 - Staging, discarding, commit, pull, push, merge, rebase, stash, reset, clean.
 - Submodules.
 - Diff view for untracked files.
