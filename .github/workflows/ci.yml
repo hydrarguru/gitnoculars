@@ -43,19 +43,19 @@ jobs:
         run: hutch electrobun prepare
 
       - name: Typecheck
-        run: npx tsc --noEmit
+        run: hutch pm exec -- tsc --noEmit
 
       - name: Unit and integration tests
         run: bun test
 
       - name: Lint
-        run: npx oxlint --deny-warnings --format=agent
+        run: hutch pm exec -- oxlint --deny-warnings --format=agent
 
       - name: Format check
-        run: npx oxfmt --check .
+        run: hutch pm exec -- oxfmt --check .
 
       - name: Build packaged app
-        run: hutch electrobun build --env=stable
+        run: hutch run build
 
       - name: Upload build
         uses: actions/upload-artifact@v4
