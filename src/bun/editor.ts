@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
 
 export interface EditorCommand {
 	command: string;
@@ -45,9 +44,10 @@ export function resolveEditor(
 	}
 
 	if (platform === "darwin") {
+		const userApplications = `${home.replace(/\/+$/, "")}/Applications`;
 		for (const app of MAC_APP_EDITORS) {
-			for (const root of ["/Applications", join(home, "Applications")]) {
-				const bundle = join(root, `${app}.app`);
+			for (const root of ["/Applications", userApplications]) {
+				const bundle = `${root}/${app}.app`;
 				if (exists(bundle)) return { command: "open", args: ["-a", bundle] };
 			}
 		}
