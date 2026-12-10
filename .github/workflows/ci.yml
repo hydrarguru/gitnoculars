@@ -57,6 +57,77 @@ jobs:
       - name: Build packaged app
         run: hutch run build
 
+      - name: Install Linux webview runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 \
+            librsvg2-2 xvfb dbus-x11 xdotool imagemagick
+
+      - name: Launch packaged app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="$PWD/$(find build -maxdepth 3 -name Gitnoculars.app -print -quit)"
+          test -d "$app"
+          open "$app"
+          sleep 10
+          pgrep -f "$app/Contents/MacOS/launcher" > /dev/null
+          pkill -f "$app/Contents/MacOS/launcher" || true
+
+      - name: Launch packaged app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $launcher = Get-ChildItem build -Recurse -Filter launcher.exe | Select-Object -First 1
+          if (-not $launcher) { throw "No packaged launcher.exe found." }
+          Start-Process -FilePath $launcher.FullName
+          Start-Sleep -Seconds 15
+          $running = Get-Process -Name launcher -ErrorAction SilentlyContinue
+          if (-not $running) { throw "Packaged app exited before a window appeared." }
+          $running | Stop-Process -Force
+
+      - name: Launch packaged app and capture the rendered window (Linux)
+        if: runner.os == 'Linux'
+        env:
+          DATA_DIR: ${{ github.workspace }}/.ci-data/dev.gitnoculars.app/stable
+          REPO_PATH: ${{ github.workspace }}
+        run: |
+          launcher="$(find build -maxdepth 4 -name launcher -type f -print -quit)"
+          test -n "$launcher"
+          mkdir -p "$DATA_DIR"
+          printf '{"schemaVersion":1,"repos":[{"id":"ci","path":"%s","addedAt":"2026-01-01T00:00:00.000Z"}]}' "$REPO_PATH" > "$DATA_DIR/repos.json"
+          export XDG_DATA_HOME="$PWD/.ci-data"
+          export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            set -e
+            "$1" &
+            pid=$!
+            for _ in $(seq 1 30); do
+              kill -0 "$pid" 2>/dev/null || { echo "Packaged app exited during startup." >&2; exit 1; }
+              if xdotool search --name "Gitnoculars" > /dev/null 2>&1; then
+                sleep 3
+                import -window root /tmp/gitnoculars.png
+                kill "$pid" 2>/dev/null || true
+                exit 0
+              fi
+              sleep 1
+            done
+            echo "No Gitnoculars window appeared within 30 seconds." >&2
+            exit 1
+          ' bash "$launcher"
+          colors="$(identify -format %k /tmp/gitnoculars.png)"
+          echo "Rendered window has $colors unique colours."
+          test "$colors" -gt 64
+
+      - name: Upload Linux render screenshot
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitnoculars-linux-render
+          path: /tmp/gitnoculars.png
+          if-no-files-found: ignore
+
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
