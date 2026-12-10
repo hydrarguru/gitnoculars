@@ -135,8 +135,8 @@ credentials for local builds.
 - The Linux artifact in `build/stable-linux-*/Gitnoculars` is a self-extracting
   installer, not a runnable bundle. Its `bin/launcher` installs the app under
   `$XDG_DATA_HOME/<identifier>/<channel>/app/<AppName>`, writes a `.desktop`
-  shortcut and an uninstaller, and exits after installation. The installed app
-  is a separate process, so a smoke test must wait for the window rather than
+  shortcut and an uninstaller, starts the installed app, and exits. The app is
+  a separate process, so a smoke test must wait for the window rather than
   watch the installer's PID.
 - Rendering on a headless Linux runner needs Xvfb plus `dbus-run-session`, and
   WebKitGTK needs software rendering: `WEBKIT_DISABLE_COMPOSITING_MODE=1`,
