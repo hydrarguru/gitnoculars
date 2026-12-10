@@ -4,14 +4,12 @@ Deferred from v1, in rough priority order.
 
 ## Verification gaps
 
-- Run `.github/workflows/ci.yml` on the three-runner matrix and fix what breaks. Windows and Linux apps have not been launched or exercised yet.
-- Verify the packaged app launches from a stable build on each OS, not just that the build succeeds. CI currently only uploads build artifacts (Linux has no display; macOS/Windows runners are headless).
-- Confirm WebKitGTK renders the React UI correctly with a real repo list on Linux.
+- Two Electrobun paths are still guesses: the Windows "dubious ownership" error and the Linux folder picker. CI launches the app but clicks through neither flow. Record findings in `docs/electrobun-notes.md` once they surface.
 
 ## Electrobun
 
-- Record any further platform friction in `docs/electrobun-notes.md`. Notes that are still guesses: the Windows ownership-error path and the Linux folder-picker behaviour.
 - Add signing and notarization configuration when releases matter; `build.mac.codesign` and `build.mac.notarize` are off.
+- The release workflow ships macOS arm64 and Windows x64 only. Linux and macOS Intel artifacts are not built yet.
 
 ## Features deliberately left out of v1
 

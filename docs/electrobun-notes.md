@@ -88,11 +88,23 @@ cross-architecture builds are supported for Bun main processes.
 Linux runtime packages documented for GTK builds: `libgtk-3-0`,
 `libwebkit2gtk-4.1-0`, `libayatana-appindicator3-1`, `librsvg2` (Debian/Ubuntu).
 
-Verified here: the scaffold launches and renders on macOS 27.2.1 (arm64).
-Not verified here: Windows and Linux launches. There is no Windows or Linux
-machine in this environment, so the remaining cross-platform confirmation
-belongs to the CI matrix (`.github/workflows/ci.yml`). Treat the cross-platform
-claim as unproven until that matrix runs.
+The CI matrix (`.github/workflows/ci.yml`) now builds and launches the packaged
+app on all three runners, so the platform claim is exercised rather than
+assumed:
+
+- macOS: `open` the built `.app` and assert the launcher process is still alive
+  after 10 seconds.
+- Windows: `Start-Process` the built `launcher.exe` and assert it is still
+  running after 15 seconds.
+- Linux: run the built installer under Xvfb, start the installed app, wait for a
+  window titled `Gitnoculars`, and screenshot the X root. CI asserts the
+  screenshot has more than 64 unique colours, which is enough to catch a blank
+  or missing WebKitGTK render. The screenshot is uploaded as the
+  `gitnoculars-linux-render` artifact.
+
+The Linux run seeds `repos.json` in `$XDG_DATA_HOME/dev.gitnoculars.app/stable`
+with the checkout as its only repository, so the captured window shows a real
+repo row: branch, change count, ahead/behind, and fetch time all rendered.
 
 ## Icons and packaging
 
@@ -120,6 +132,15 @@ credentials for local builds.
 
 ## Friction log
 
+- The Linux artifact in `build/stable-linux-*/Gitnoculars` is a self-extracting
+  installer, not a runnable bundle. Its `bin/launcher` installs the app under
+  `$XDG_DATA_HOME/<identifier>/<channel>/app/<AppName>`, writes a `.desktop`
+  shortcut and an uninstaller, and exits after installation. The installed app
+  is a separate process, so a smoke test must wait for the window rather than
+  watch the installer's PID.
+- Rendering on a headless Linux runner needs Xvfb plus `dbus-run-session`, and
+  WebKitGTK needs software rendering: `WEBKIT_DISABLE_COMPOSITING_MODE=1`,
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1`, `LIBGL_ALWAYS_SOFTWARE=1`.
 - Interactive `hutch electrobun init` requires a TTY; the non-interactive form
   needs `--template=<name>`. There is no `init --help`, and unknown options fail
   with an opaque `UnknownInitOption`.
