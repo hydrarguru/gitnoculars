@@ -100,20 +100,35 @@ jobs:
           export XDG_DATA_HOME="$PWD/.ci-data"
           export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a --server-args="-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            set -e
-            "$1" &
-            pid=$!
-            for _ in $(seq 1 30); do
-              kill -0 "$pid" 2>/dev/null || { echo "Packaged app exited during startup." >&2; exit 1; }
-              if xdotool search --name "Gitnoculars" > /dev/null 2>&1; then
-                sleep 3
-                import -window root /tmp/gitnoculars.png
-                kill "$pid" 2>/dev/null || true
-                exit 0
+            # The packaged Linux build is a self-extracting installer; it installs under
+            # XDG_DATA_HOME and starts the installed app.
+            timeout 120 "$1" || true
+            installed="$(find "$XDG_DATA_HOME/dev.gitnoculars.app/stable" -path "*/bin/launcher" -type f | head -n 1)"
+            for attempt in installer installed; do
+              if [ "$attempt" = installed ]; then
+                if [ -z "$installed" ]; then
+                  echo "The installer did not leave a launcher behind." >&2
+                  exit 1
+                fi
+                "$installed" &
+                app_pid=$!
               fi
-              sleep 1
+              for _ in $(seq 1 30); do
+                if xdotool search --name "Gitnoculars" > /dev/null 2>&1; then
+                  sleep 3
+                  import -window root /tmp/gitnoculars.png
+                  if [ -n "${app_pid:-}" ]; then kill "$app_pid"; fi
+                  exit 0
+                fi
+                if [ -n "${app_pid:-}" ] && ! kill -0 "$app_pid" 2>/dev/null; then
+                  echo "The installed app exited during startup." >&2
+                  exit 1
+                fi
+                sleep 1
+              done
+              echo "The $attempt run showed no window." >&2
             done
-            echo "No Gitnoculars window appeared within 30 seconds." >&2
+            xdotool search --name "." getwindowname %@ >&2 || true
             exit 1
           ' bash "$launcher"
           colors="$(identify -format %k /tmp/gitnoculars.png)"
