@@ -1,19 +1,26 @@
 import type { RepoStatus } from "../shared/types";
 
-export const PRIMARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+const CONTROL =
+	"inline-flex h-9 items-center justify-center gap-2 rounded-input border px-3.5 font-display text-sm font-medium whitespace-nowrap transition-[background-color,color,transform] duration-(--dur-micro) disabled:cursor-not-allowed disabled:opacity-55";
 
-export const SECONDARY_BUTTON =
-	"inline-flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+export const PRIMARY_BUTTON = `${CONTROL} border-accent-edge bg-accent text-accent-ink shadow-(--shadow-btn-accent) hover:-translate-y-px hover:bg-accent/90`;
+
+export const SECONDARY_BUTTON = `${CONTROL} border-rule-2 bg-paper text-ink shadow-(--shadow-btn) hover:-translate-y-px hover:bg-paper-2`;
 
 export const SMALL_BUTTON =
-	"inline-flex items-center justify-center gap-1 rounded border border-neutral-300 bg-white px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+	"inline-flex h-8 items-center justify-center gap-1.5 rounded-input border border-rule-2 bg-paper px-2.5 font-display text-xs font-medium text-ink shadow-(--shadow-btn) transition-[background-color,color,transform] duration-(--dur-micro) hover:bg-paper-2 disabled:cursor-not-allowed disabled:opacity-55";
 
-export const ROW_FOCUS =
-	"focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+export const QUIET_BUTTON =
+	"inline-flex h-8 items-center justify-center gap-1.5 rounded-input px-2 font-display text-xs font-medium text-muted transition-[background-color,color,transform] duration-(--dur-micro) hover:bg-paper-2 hover:text-ink";
 
-export const FOCUS_RING =
-	"focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:outline-none dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-neutral-950";
+export const SELECT_FIELD =
+	"h-9 rounded-input border border-rule-2 bg-paper px-2 text-sm text-ink disabled:cursor-not-allowed disabled:opacity-55";
+
+export const NOTICE_ERROR =
+	"rounded-input border border-error/40 bg-error-wash px-3 py-2 text-sm break-words text-error";
+
+export const NOTICE_WARNING =
+	"rounded-input border border-warning/40 bg-warning-wash px-3 py-2 text-sm text-warning";
 
 export function syncTone(status: RepoStatus): "neutral" | "warning" | "info" {
 	if ((status.behind ?? 0) > 0) return "warning";

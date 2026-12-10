@@ -12,8 +12,18 @@ import {
 	type SortMode,
 } from "./format";
 import { mapWithConcurrency } from "../shared/concurrency";
+import { Icon } from "./Icon";
 import { Badge, Spinner } from "./StatusBadge";
-import { PRIMARY_BUTTON, ROW_FOCUS, SECONDARY_BUTTON, SMALL_BUTTON, syncTone } from "./ui";
+import {
+	NOTICE_ERROR,
+	NOTICE_WARNING,
+	PRIMARY_BUTTON,
+	QUIET_BUTTON,
+	SECONDARY_BUTTON,
+	SELECT_FIELD,
+	SMALL_BUTTON,
+	syncTone,
+} from "./ui";
 
 interface RowState {
 	loading: boolean;
@@ -35,6 +45,64 @@ function changeTone(status: RepoStatus): "success" | "warning" | "danger" {
 	return status.changes.total > 0 ? "warning" : "success";
 }
 
+function RowActions({
+	repo,
+	loading,
+	fetching,
+	onFetch,
+	onRemove,
+}: {
+	repo: RepoRef;
+	loading: boolean;
+	fetching: boolean;
+	onFetch: () => void;
+	onRemove: () => void;
+}) {
+	return (
+		<div className="flex items-center justify-end gap-1">
+			{loading && <Spinner label={`Loading status for ${repo.name}`} />}
+			<button
+				type="button"
+				className={SMALL_BUTTON}
+				title={`Fetch ${repo.name}`}
+				aria-label={`Fetch ${repo.name}`}
+				disabled={fetching}
+				onClick={(event) => {
+					event.stopPropagation();
+					onFetch();
+				}}
+			>
+				{fetching ? (
+					<Spinner label={`Fetching ${repo.name}`} />
+				) : (
+					<Icon name="download" className="size-3.5" />
+				)}
+				{fetching ? "Fetching" : "Fetch"}
+			</button>
+			<button
+				type="button"
+				className={QUIET_BUTTON}
+				aria-label={`Remove ${repo.name}`}
+				title={`Remove ${repo.name}`}
+				onClick={(event) => {
+					event.stopPropagation();
+					onRemove();
+				}}
+			>
+				<Icon name="trash" className="size-3.5" />
+				Remove
+			</button>
+		</div>
+	);
+}
+
+type ViewMode = "list" | "grid";
+const VIEW_STORAGE_KEY = "gitnoculars.view";
+
+function loadViewMode(): ViewMode {
+	return localStorage.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "list";
+}
+
 export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }) {
 	const [repos, setRepos] = useState<RepoRef[] | null>(null);
 	const [statuses, setStatuses] = useState<Record<RepoId, RowState>>({});
@@ -44,6 +112,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	const [adding, setAdding] = useState(false);
 	const [fetchingAll, setFetchingAll] = useState(false);
 	const [sortMode, setSortMode] = useState<SortMode>("name");
+	const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
 	const [listError, setListError] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [fetchSummary, setFetchSummary] = useState<string | null>(null);
@@ -205,39 +274,67 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	});
 	const sortedRows = sortRepos(rows, sortMode);
 
+	function selectViewMode(mode: ViewMode) {
+		setViewMode(mode);
+		localStorage.setItem(VIEW_STORAGE_KEY, mode);
+	}
+
 	return (
 		<div className="min-h-screen">
-			<header className="sticky top-0 z-10 border-b border-neutral-200 bg-white/95 backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/95">
-				<div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3">
-					<div className="flex items-baseline gap-2">
-						<h1 className="text-lg font-semibold tracking-tight">Gitnoculars</h1>
+			<header className="sticky top-0 z-(--z-sticky) border-b border-rule bg-paper">
+				<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-4 gap-y-2 px-6 py-3">
+					<div className="flex items-baseline gap-3">
+						<h1>Gitnoculars</h1>
 						{repos !== null && (
-							<span className="text-xs text-neutral-500 dark:text-neutral-400">
+							<span className="text-sm text-muted tabular-nums">
 								{repos.length} {repos.length === 1 ? "repository" : "repositories"}
 							</span>
 						)}
 					</div>
 
 					<div className="ml-auto flex flex-wrap items-center gap-2">
-						<label className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+						<label className="flex items-center gap-2 font-display text-sm text-muted">
 							Sort
 							<select
 								value={sortMode}
 								onChange={(event) => setSortMode(event.target.value as SortMode)}
-								className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs font-medium text-neutral-700 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 focus-visible:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:focus-visible:ring-blue-400"
+								className={SELECT_FIELD}
 							>
 								<option value="name">Name</option>
 								<option value="attention">Needs attention</option>
 							</select>
 						</label>
+						<div
+							role="group"
+							aria-label="View"
+							className="flex rounded-input border border-rule-2 bg-paper-2 p-0.5"
+						>
+							{(["list", "grid"] as const).map((mode) => (
+								<button
+									key={mode}
+									type="button"
+									aria-pressed={viewMode === mode}
+									aria-label={`${mode === "list" ? "List" : "Grid"} view`}
+									title={`${mode === "list" ? "List" : "Grid"} view`}
+									onClick={() => selectViewMode(mode)}
+									className={`inline-flex h-8 w-8 items-center justify-center rounded-[4px] transition-colors duration-(--dur-micro) ${
+										viewMode === mode
+											? "bg-paper text-accent shadow-(--shadow-card)"
+											: "text-muted hover:text-ink"
+									}`}
+								>
+									<Icon name={mode} />
+								</button>
+							))}
+						</div>
 						<button
 							type="button"
-							className={PRIMARY_BUTTON}
-							onClick={() => void handleAddRepo()}
-							disabled={adding}
+							className={SECONDARY_BUTTON}
+							onClick={() => void refreshAll()}
+							disabled={initialLoading}
 						>
-							{adding && <Spinner label="Adding repository" />}
-							Add repo
+							<Icon name="refresh" />
+							Refresh
 						</button>
 						<button
 							type="button"
@@ -245,52 +342,44 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 							onClick={() => void handleFetchAll()}
 							disabled={fetchingAll || repos === null}
 						>
-							{fetchingAll && <Spinner label="Fetching all repositories" />}
+							{fetchingAll ? (
+								<Spinner label="Fetching all repositories" />
+							) : (
+								<Icon name="download" />
+							)}
 							{fetchingAll ? "Fetching…" : "Fetch all"}
 						</button>
 						<button
 							type="button"
-							className={SECONDARY_BUTTON}
-							onClick={() => void refreshAll()}
-							disabled={initialLoading}
+							className={PRIMARY_BUTTON}
+							onClick={() => void handleAddRepo()}
+							disabled={adding}
 						>
-							Refresh
+							{adding ? <Spinner label="Adding repository" /> : <Icon name="plus" />}
+							Add repo
 						</button>
 					</div>
 				</div>
 			</header>
 
-			<main className="mx-auto max-w-6xl px-5 py-4">
+			<main className="mx-auto max-w-(--container) px-6 py-5">
 				{(listError !== null || actionError !== null || fetchSummary !== null) && (
-					<div className="mb-3 space-y-2">
+					<div className="mb-4 space-y-2">
 						{listError !== null && (
-							<div
-								role="alert"
-								className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
-							>
+							<div role="alert" className={`flex flex-wrap items-center gap-3 ${NOTICE_ERROR}`}>
 								<p className="min-w-0 flex-1 break-words">{listError}</p>
-								<button
-									type="button"
-									className="rounded border border-red-300 px-2 py-1 text-xs font-medium hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:outline-none dark:border-red-800 dark:hover:bg-red-900"
-									onClick={() => void refreshAll()}
-								>
+								<button type="button" className={SMALL_BUTTON} onClick={() => void refreshAll()}>
 									Retry
 								</button>
 							</div>
 						)}
 						{actionError !== null && (
-							<div
-								role="alert"
-								className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm break-words text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
-							>
+							<div role="alert" className={NOTICE_ERROR}>
 								{actionError}
 							</div>
 						)}
 						{fetchSummary !== null && (
-							<div
-								role="status"
-								className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
-							>
+							<div role="status" className={NOTICE_WARNING}>
 								{fetchSummary}
 							</div>
 						)}
@@ -298,16 +387,16 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 				)}
 
 				{repos === null && initialLoading && (
-					<div className="flex items-center gap-2 py-8 text-sm text-neutral-500 dark:text-neutral-400">
+					<div className="flex items-center gap-2 py-8 text-sm text-muted">
 						<Spinner label="Loading repositories" />
 						Loading repositories…
 					</div>
 				)}
 
 				{repos !== null && repos.length === 0 && (
-					<div className="flex flex-col items-center rounded-xl border border-dashed border-neutral-300 px-6 py-16 text-center dark:border-neutral-700">
-						<h2 className="text-base font-medium">No repositories yet</h2>
-						<p className="mt-1 max-w-sm text-sm text-neutral-500 dark:text-neutral-400">
+					<div className="rounded-card border border-rule px-6 py-12">
+						<h2>No repositories yet</h2>
+						<p className="mt-1 text-sm text-muted">
 							Add a folder inside a git work tree to watch its branch, changes, and sync state.
 						</p>
 						<button
@@ -316,49 +405,165 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 							onClick={() => void handleAddRepo()}
 							disabled={adding}
 						>
-							{adding && <Spinner label="Adding repository" />}
+							{adding ? <Spinner label="Adding repository" /> : <Icon name="plus" />}
 							Add repo
 						</button>
 					</div>
 				)}
 
-				{repos !== null && repos.length > 0 && (
-					<div className="space-y-1.5">
+				{repos !== null && repos.length > 0 && viewMode === "list" && (
+					<div className="overflow-x-auto">
+						<table className="w-full min-w-[56rem] table-fixed border-collapse text-left">
+							<colgroup>
+								<col className="w-[32%]" />
+								<col className="w-[18%]" />
+								<col className="w-[14%]" />
+								<col className="w-[18%]" />
+								<col className="w-[18%]" />
+							</colgroup>
+							<thead>
+								<tr className="border-b border-rule-2 font-display text-xs text-muted">
+									<th scope="col" className="px-3 py-2 font-medium">
+										Repository
+									</th>
+									<th scope="col" className="px-3 py-2 font-medium">
+										Branch
+									</th>
+									<th scope="col" className="px-3 py-2 font-medium">
+										Changes
+									</th>
+									<th scope="col" className="px-3 py-2 font-medium">
+										Sync
+									</th>
+									<th scope="col" className="px-3 py-2 text-right font-medium">
+										Actions
+									</th>
+								</tr>
+							</thead>
+							<tbody>
+								{sortedRows.map(({ repo, state, fetchError }) => {
+									const status = state.status;
+									const errorMessage = fetchError?.message ?? state.error?.message;
+									const isFetching = fetchingRows[repo.id] === true;
+
+									return (
+										<tr
+											key={repo.id}
+											onClick={() => onOpenRepo(repo)}
+											className="cursor-pointer border-b border-rule align-top transition-colors duration-(--dur-micro) hover:bg-paper-2"
+										>
+											<td className="min-w-0 px-3 py-3">
+												<button
+													type="button"
+													onClick={(event) => {
+														event.stopPropagation();
+														onOpenRepo(repo);
+													}}
+													className="block max-w-full truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
+												>
+													{repo.name}
+												</button>
+												<p className="truncate font-outlier text-xs text-muted" title={repo.path}>
+													{repo.path}
+												</p>
+												{errorMessage !== undefined && (
+													<p className="mt-1 text-xs break-words text-error">{errorMessage}</p>
+												)}
+											</td>
+
+											<td className="px-3 py-3">
+												<div className="flex min-w-0 flex-wrap items-center gap-x-2">
+													<span
+														className="truncate font-outlier text-sm"
+														title={status?.branch ?? undefined}
+													>
+														{status === undefined ? "—" : branchLabel(status)}
+													</span>
+													{status?.detached === true && <Badge tone="warning">detached</Badge>}
+												</div>
+											</td>
+
+											<td className="px-3 py-3">
+												{status === undefined ? (
+													<span className="text-sm text-muted">—</span>
+												) : (
+													<Badge tone={changeTone(status)} title={changeBreakdown(status.changes)}>
+														{changeSummaryLabel(status.changes)}
+													</Badge>
+												)}
+											</td>
+
+											<td className="px-3 py-3">
+												{status === undefined ? (
+													<span className="text-sm text-muted">—</span>
+												) : (
+													<>
+														<Badge
+															tone={syncTone(status)}
+															title={status.upstream ?? "No upstream branch"}
+														>
+															{aheadBehindLabel(status)}
+														</Badge>
+														<p className="text-xs text-muted">
+															Fetched {relativeTime(status.lastFetch)}
+														</p>
+													</>
+												)}
+											</td>
+
+											<td className="px-3 py-2.5">
+												<RowActions
+													repo={repo}
+													loading={state.loading}
+													fetching={isFetching}
+													onFetch={() => void handleFetchRepo(repo)}
+													onRemove={() => void handleRemoveRepo(repo.id)}
+												/>
+											</td>
+										</tr>
+									);
+								})}
+							</tbody>
+						</table>
+					</div>
+				)}
+
+				{repos !== null && repos.length > 0 && viewMode === "grid" && (
+					<ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4">
 						{sortedRows.map(({ repo, state, fetchError }) => {
 							const status = state.status;
 							const errorMessage = fetchError?.message ?? state.error?.message;
-							const isFetching = fetchingRows[repo.id] === true;
 
 							return (
-								<div
+								<li
 									key={repo.id}
 									onClick={() => onOpenRepo(repo)}
-									className={`grid cursor-pointer gap-x-4 gap-y-1.5 rounded-lg border border-neutral-200 bg-white px-4 py-2.5 transition-colors hover:border-neutral-300 hover:bg-neutral-50 sm:grid-cols-[minmax(0,1.8fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_minmax(0,1fr)_auto] sm:items-center dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-neutral-700 dark:hover:bg-neutral-800/60`}
+									className="flex min-w-0 cursor-pointer flex-col gap-3 rounded-card border border-rule bg-paper p-4 shadow-(--shadow-card) transition-[background-color,border-color] duration-(--dur-micro) hover:border-rule-2 hover:bg-paper-2"
 								>
 									<div className="min-w-0">
-										<div className="flex items-center gap-2">
-											<button
-												type="button"
-												onClick={(event) => {
-													event.stopPropagation();
-													onOpenRepo(repo);
-												}}
-												className={`max-w-full truncate rounded text-left text-sm font-semibold ${ROW_FOCUS}`}
-											>
-												{repo.name}
-											</button>
-										</div>
+										<button
+											type="button"
+											onClick={(event) => {
+												event.stopPropagation();
+												onOpenRepo(repo);
+											}}
+											className="block max-w-full truncate rounded-input text-left font-display text-base font-semibold hover:text-accent"
+										>
+											{repo.name}
+										</button>
 										<p
-											className="truncate font-mono text-xs text-neutral-500 dark:text-neutral-400"
+											className="flex items-center gap-1.5 truncate font-outlier text-xs text-muted"
 											title={repo.path}
 										>
-											{repo.path}
+											<Icon name="folder" className="size-3.5" />
+											<span className="truncate">{repo.path}</span>
 										</p>
 									</div>
 
-									<div className="flex min-w-0 items-center gap-1.5">
+									<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+										<Icon name="branch" className="size-3.5 text-muted" />
 										<span
-											className="truncate text-sm text-neutral-600 dark:text-neutral-300"
+											className="truncate font-outlier text-sm"
 											title={status?.branch ?? undefined}
 										>
 											{status === undefined ? "—" : branchLabel(status)}
@@ -366,73 +571,44 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 										{status?.detached === true && <Badge tone="warning">detached</Badge>}
 									</div>
 
-									<div className="min-w-0">
+									<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-rule pt-3">
 										{status === undefined ? (
-											<span className="text-sm text-neutral-400 dark:text-neutral-500">—</span>
-										) : (
-											<Badge tone={changeTone(status)} title={changeBreakdown(status.changes)}>
-												{changeSummaryLabel(status.changes)}
-											</Badge>
-										)}
-									</div>
-
-									<div className="min-w-0">
-										{status === undefined ? (
-											<p className="text-sm text-neutral-400 dark:text-neutral-500">—</p>
+											<span className="text-sm text-muted">—</span>
 										) : (
 											<>
+												<Badge tone={changeTone(status)} title={changeBreakdown(status.changes)}>
+													{changeSummaryLabel(status.changes)}
+												</Badge>
 												<Badge
 													tone={syncTone(status)}
 													title={status.upstream ?? "No upstream branch"}
 												>
 													{aheadBehindLabel(status)}
 												</Badge>
-												<p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-													Fetched {relativeTime(status.lastFetch)}
-												</p>
 											</>
 										)}
 									</div>
 
-									<div className="flex items-center justify-end gap-2">
-										{state.loading && <Spinner label={`Loading status for ${repo.name}`} />}
-										<button
-											type="button"
-											className={SMALL_BUTTON}
-											title={`Fetch ${repo.name}`}
-											aria-label={`Fetch ${repo.name}`}
-											disabled={isFetching}
-											onClick={(event) => {
-												event.stopPropagation();
-												void handleFetchRepo(repo);
-											}}
-										>
-											{isFetching && <Spinner label={`Fetching ${repo.name}`} />}
-											{isFetching ? "Fetching" : "Fetch"}
-										</button>
-										<button
-											type="button"
-											className="rounded px-1.5 py-1 text-xs font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100 dark:focus-visible:ring-blue-400"
-											aria-label={`Remove ${repo.name}`}
-											title={`Remove ${repo.name}`}
-											onClick={(event) => {
-												event.stopPropagation();
-												void handleRemoveRepo(repo.id);
-											}}
-										>
-											Remove
-										</button>
-									</div>
-
-									{errorMessage !== undefined && (
-										<p className="min-w-0 text-xs break-words text-red-700 sm:col-span-5 dark:text-red-400">
-											{errorMessage}
-										</p>
+									{status !== undefined && (
+										<p className="text-xs text-muted">Fetched {relativeTime(status.lastFetch)}</p>
 									)}
-								</div>
+									{errorMessage !== undefined && (
+										<p className="text-xs break-words text-error">{errorMessage}</p>
+									)}
+
+									<div className="mt-auto">
+										<RowActions
+											repo={repo}
+											loading={state.loading}
+											fetching={fetchingRows[repo.id] === true}
+											onFetch={() => void handleFetchRepo(repo)}
+											onRemove={() => void handleRemoveRepo(repo.id)}
+										/>
+									</div>
+								</li>
 							);
 						})}
-					</div>
+					</ul>
 				)}
 			</main>
 		</div>
