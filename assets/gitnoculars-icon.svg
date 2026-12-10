@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Gitnoculars icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1b2e"/>
+      <stop offset="0.55" stop-color="#0a1523"/>
+      <stop offset="1" stop-color="#11263c"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#f7f3ea"/>
+      <stop offset="1" stop-color="#d5cdbf"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9e3d7"/>
+      <stop offset="1" stop-color="#bfb6a7"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="0.38" cy="0.32" r="0.85">
+      <stop offset="0" stop-color="#1d6657"/>
+      <stop offset="0.55" stop-color="#0b2a2b"/>
+      <stop offset="1" stop-color="#04121a"/>
+    </radialGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.26" r="0.6">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1024" height="1024" rx="216" fill="url(#bg)"/>
+
+  <!-- eyepieces -->
+  <rect x="214" y="150" width="202" height="170" rx="64" fill="url(#rim)" stroke="#071019" stroke-width="22"/>
+  <rect x="608" y="150" width="202" height="170" rx="64" fill="url(#rim)" stroke="#071019" stroke-width="22"/>
+
+  <!-- barrels -->
+  <rect x="150" y="252" width="330" height="586" rx="132" fill="url(#body)" stroke="#071019" stroke-width="24"/>
+  <rect x="544" y="252" width="330" height="586" rx="132" fill="url(#body)" stroke="#071019" stroke-width="24"/>
+
+  <!-- bridge -->
+  <rect x="430" y="438" width="164" height="188" rx="54" fill="url(#body)" stroke="#071019" stroke-width="24"/>
+
+  <!-- focus wheel -->
+  <rect x="466" y="402" width="92" height="72" rx="24" fill="#a99f8f" stroke="#071019" stroke-width="18"/>
+  <line x1="490" y1="420" x2="490" y2="456" stroke="#6f6657" stroke-width="12" stroke-linecap="round"/>
+  <line x1="512" y1="418" x2="512" y2="458" stroke="#6f6657" stroke-width="12" stroke-linecap="round"/>
+  <line x1="534" y1="420" x2="534" y2="456" stroke="#6f6657" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- lens rims -->
+  <circle cx="315" cy="726" r="132" fill="none" stroke="url(#rim)" stroke-width="42"/>
+  <circle cx="315" cy="726" r="132" fill="none" stroke="#071019" stroke-width="14" opacity="0.55"/>
+  <circle cx="709" cy="726" r="132" fill="none" stroke="url(#rim)" stroke-width="42"/>
+  <circle cx="709" cy="726" r="132" fill="none" stroke="#071019" stroke-width="14" opacity="0.55"/>
+
+  <!-- glass -->
+  <circle cx="315" cy="726" r="112" fill="url(#glass)" stroke="#071019" stroke-width="16"/>
+  <circle cx="709" cy="726" r="112" fill="url(#glass)" stroke="#071019" stroke-width="16"/>
+
+  <!-- git branch in the left lens -->
+  <g stroke="#5cf2a8" stroke-width="26" stroke-linecap="round" fill="none">
+    <path d="M292 664 V 788"/>
+    <path d="M292 694 C 352 694 356 716 356 744"/>
+  </g>
+  <circle cx="292" cy="664" r="25" fill="#5cf2a8"/>
+  <circle cx="292" cy="788" r="25" fill="#5cf2a8"/>
+  <circle cx="356" cy="752" r="25" fill="#5cf2a8"/>
+
+  <!-- lens sheen -->
+  <circle cx="709" cy="726" r="112" fill="url(#sheen)"/>
+  <circle cx="288" cy="694" r="70" fill="url(#sheen)" opacity="0.55"/>
+
+  <!-- eyepiece glass highlights -->
+  <rect x="246" y="186" width="138" height="70" rx="35" fill="#0b1a28" opacity="0.35"/>
+  <rect x="640" y="186" width="138" height="70" rx="35" fill="#0b1a28" opacity="0.35"/>
+</svg>

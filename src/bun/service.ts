@@ -1,0 +1,362 @@
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { fail, normalizeTopLevel, repoName } from "../shared/paths";
+import type {
+	AppFailure,
+	BranchEntry,
+	DiffMode,
+	DiffResult,
+	FetchAllResult,
+	FetchOutcome,
+	RepoId,
+	RepoRef,
+	RepoStatus,
+	Result,
+	SwitchResult,
+} from "../shared/types";
+import { isDiffMode, diffArgs } from "./diff";
+import {
+	FETCH_TIMEOUT_MS,
+	MAX_DIFF_BYTES,
+	READ_TIMEOUT_MS,
+	createGitRunner,
+	firstLine,
+	type GitRunner,
+} from "./git";
+import { localNameFor, parseForEachRef, selectBranches, switchArgs } from "./branches";
+import { fetchHeadMtimeMs, parseStatus } from "./status";
+import type { RepoStore, StoredRepo } from "./store";
+
+export interface ServiceDeps {
+	gitPath: string | null;
+	store: RepoStore;
+	platform?: NodeJS.Platform;
+}
+
+const GIT_MISSING =
+	"Git was not found on this system. Install Git, make sure it is on PATH, then restart Gitnoculars.";
+const FETCH_CONCURRENCY = 3;
+
+export class GitnocularsService {
+	private readonly store: RepoStore;
+	private readonly platform: NodeJS.Platform;
+	private runner: GitRunner | null;
+
+	constructor(deps: ServiceDeps) {
+		this.store = deps.store;
+		this.platform = deps.platform ?? process.platform;
+		this.runner = deps.gitPath ? createGitRunner(deps.gitPath) : null;
+	}
+
+	private gitMissing(): Result<never> {
+		return fail("git_not_found", GIT_MISSING);
+	}
+
+	private async resolveRepo(
+		id: RepoId,
+	): Promise<Result<{ repo: StoredRepo; runner: GitRunner }>> {
+		const listed = await this.store.list();
+		if (!listed.ok) return listed;
+
+		const repo = listed.value.find((entry) => entry.id === id);
+		if (!repo) return fail("unknown_repo", `No repository with id "${id}".`);
+
+		const runner = this.runner;
+		if (!runner) return this.gitMissing();
+
+		const info = await stat(repo.path).catch(() => null);
+		if (!info?.isDirectory()) {
+			return fail(
+				"path_missing",
+				`${repo.path} no longer exists. Remove it from Gitnoculars or reconnect the folder.`,
+			);
+		}
+
+		return { ok: true, value: { repo, runner } };
+	}
+
+	async addRepo(inputPath: string): Promise<Result<RepoRef>> {
+		if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
+			return fail("invalid_path", "Choose a folder to add.");
+		}
+		if (!isAbsolute(inputPath)) {
+			return fail("invalid_path", `${inputPath} is not an absolute folder path.`);
+		}
+
+		const info = await stat(inputPath).catch(() => null);
+		if (!info?.isDirectory()) {
+			return fail("invalid_path", `${inputPath} is not a folder that exists.`);
+		}
+
+		const runner = this.runner;
+		if (!runner) return this.gitMissing();
+
+		const probe = await runner.run(["rev-parse", "--show-toplevel"], {
+			cwd: inputPath,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (probe.timedOut) {
+			return fail("timeout", `Git did not answer within ${READ_TIMEOUT_MS / 1000} s for ${inputPath}.`);
+		}
+		if (probe.exitCode !== 0) {
+			return fail("not_a_repo", `${inputPath} is not inside a git work tree.`);
+		}
+
+		const topLevel = normalizeTopLevel(probe.stdout, this.platform);
+		if (topLevel.length === 0) {
+			return fail("not_a_repo", `${inputPath} is not inside a git work tree.`);
+		}
+
+		const saved = await this.store.add(topLevel);
+		if (!saved.ok) return saved;
+
+		return {
+			ok: true,
+			value: { id: saved.value.id, name: repoName(topLevel, this.platform), path: topLevel },
+		};
+	}
+
+	async listRepos(): Promise<Result<RepoRef[]>> {
+		const listed = await this.store.list();
+		if (!listed.ok) return listed;
+		return {
+			ok: true,
+			value: listed.value.map((repo) => ({
+				id: repo.id,
+				name: repoName(repo.path, this.platform),
+				path: repo.path,
+			})),
+		};
+	}
+
+	async removeRepo(id: RepoId): Promise<Result<void>> {
+		return this.store.remove(id);
+	}
+
+	async getStatus(id: RepoId): Promise<Result<RepoStatus>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const output = await runner.run(["status", "--porcelain=v2", "--branch", "-z"], {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (output.timedOut) {
+			return fail("timeout", `git status timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`);
+		}
+		if (output.exitCode !== 0) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
+		}
+
+		const lastFetch = await fetchHeadMtimeMs(repo.path);
+		return { ok: true, value: { ...parseStatus(output.stdout), lastFetch } };
+	}
+
+	async fetchRepo(id: RepoId): Promise<Result<void>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const output = await runner.run(["fetch", "--prune"], {
+			cwd: repo.path,
+			timeoutMs: FETCH_TIMEOUT_MS,
+			readOnly: false,
+		});
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			const specific = classifyGitFailure(output.stderr, repo.path, "fetch_failed");
+			return {
+				ok: false,
+				error:
+					specific.code === "fetch_failed"
+						? {
+								code: "fetch_failed",
+								message: `Fetch failed: ${firstLine(output.stderr) || "git exited with an error."}`,
+							}
+						: specific,
+			};
+		}
+
+		return { ok: true, value: undefined };
+	}
+
+	async fetchAll(): Promise<FetchAllResult> {
+		const listed = await this.store.list();
+		if (!listed.ok) return { results: [], error: listed.error };
+		if (!this.runner) return { results: [], error: { code: "git_not_found", message: GIT_MISSING } };
+
+		const ids = listed.value.map((repo) => repo.id);
+		const results = await mapWithConcurrency(ids, FETCH_CONCURRENCY, async (id) => {
+			const fetched = await this.fetchRepo(id);
+			const outcome: FetchOutcome = fetched.ok
+				? { id, ok: true }
+				: { id, ok: false, error: fetched.error };
+			return outcome;
+		});
+
+		return { results };
+	}
+
+	async listBranches(id: RepoId): Promise<Result<BranchEntry[]>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const format =
+			"%(refname:short)%00%(refname)%00%(HEAD)%00%(upstream:short)%00%(objectname:short)%00%(symref)";
+		const output = await runner.run(
+			["for-each-ref", `--format=${format}`, "refs/heads", "refs/remotes"],
+			{ cwd: repo.path, timeoutMs: READ_TIMEOUT_MS, readOnly: true },
+		);
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`Listing branches timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
+		}
+
+		return { ok: true, value: selectBranches(parseForEachRef(output.stdout)) };
+	}
+
+	async switchBranch(id: RepoId, branch: string): Promise<Result<SwitchResult>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const listed = await this.listBranches(id);
+		if (!listed.ok) return listed;
+
+		const target = listed.value.find((entry) => entry.name === branch);
+		if (!target) {
+			return fail(
+				"unknown_branch",
+				`"${branch}" is not a branch of this repository. Refresh the branch list and try again.`,
+			);
+		}
+
+		const status = await this.getStatus(id);
+		if (!status.ok) return status;
+		const trackedChanges =
+			status.value.changes.staged + status.value.changes.modified + status.value.changes.conflicted;
+		if (trackedChanges > 0) {
+			return fail(
+				"dirty_tree",
+				`Cannot switch branches: ${trackedChanges} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
+			);
+		}
+
+		const output = await runner.run(switchArgs(target), {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: false,
+		});
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`Switching branches timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			const specific = classifyGitFailure(output.stderr, repo.path, "switch_failed");
+			return {
+				ok: false,
+				error:
+					specific.code === "switch_failed"
+						? {
+								code: "switch_failed",
+								message: `Git could not switch branches: ${firstLine(output.stderr) || "unknown error"}`,
+							}
+						: specific,
+			};
+		}
+
+		return { ok: true, value: { branch: localNameFor(target) } };
+	}
+
+	async getDiff(id: RepoId, mode: DiffMode): Promise<Result<DiffResult>> {
+		if (!isDiffMode(mode)) return fail("diff_failed", `Unknown diff mode "${String(mode)}".`);
+
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		if (mode === "incoming" || mode === "outgoing") {
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			if (status.value.upstream === null) {
+				return fail(
+					"no_upstream",
+					"This branch has no upstream, so there is nothing to compare against.",
+				);
+			}
+		}
+
+		const output = await runner.run(diffArgs(mode), {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+			maxStdout: MAX_DIFF_BYTES,
+		});
+		if (output.timedOut) {
+			return fail("timeout", `git diff timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`);
+		}
+		if (output.exitCode !== 0 && !output.truncated) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "diff_failed") };
+		}
+
+		return {
+			ok: true,
+			value: { mode, patch: output.stdout, truncated: output.truncated },
+		};
+	}
+}
+
+export function classifyGitFailure(
+	stderr: string,
+	path: string,
+	fallback: AppFailure["code"],
+): AppFailure {
+	if (/dubious ownership/i.test(stderr)) {
+		return {
+			code: "ownership",
+			message: `Git refuses ${path} because it is owned by another user. Mark it safe first: git config --global --add safe.directory "${path}"`,
+		};
+	}
+	if (/not a git repository/i.test(stderr)) {
+		return {
+			code: "not_a_repo",
+			message: `${path} is no longer a git work tree. Remove it from Gitnoculars or reconnect the folder.`,
+		};
+	}
+	return { code: fallback, message: firstLine(stderr) || "git exited with an error." };
+}
+
+async function mapWithConcurrency<T, R>(
+	items: T[],
+	limit: number,
+	task: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results: R[] = [];
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		for (;;) {
+			const index = next;
+			next += 1;
+			if (index >= items.length) return;
+			results[index] = await task(items[index] as T);
+		}
+	});
+	await Promise.all(workers);
+	return results;
+}

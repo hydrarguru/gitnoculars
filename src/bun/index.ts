@@ -1,37 +1,44 @@
-import { BrowserWindow, Updater } from "electrobun/main";
+import { BrowserWindow, Updater, Utils } from "electrobun/main";
+import { join } from "node:path";
+import { findGit } from "./git";
+import { createAppRpc } from "./rpc";
+import { GitnocularsService } from "./service";
+import { RepoStore } from "./store";
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
 
-// Check if Vite dev server is running for HMR
-async function getMainViewUrl(): Promise<string> {
+async function mainViewUrl(): Promise<string> {
 	const channel = await Updater.localInfo.channel();
 	if (channel === "dev") {
 		try {
 			await fetch(DEV_SERVER_URL, { method: "HEAD" });
-			console.log(`HMR enabled: Using Vite dev server at ${DEV_SERVER_URL}`);
 			return DEV_SERVER_URL;
 		} catch {
-			console.log(
-				"Vite dev server not running. Run 'hutch run dev:hmr' for HMR support.",
-			);
+			// No Vite HMR server; load the built view.
 		}
 	}
 	return "views://mainview/index.html";
 }
 
-// Create the main application window
-const url = await getMainViewUrl();
+const git = await findGit();
+if (!git) {
+	console.warn("git was not found on PATH; Gitnoculars will show the setup screen.");
+}
 
-const mainWindow = new BrowserWindow({
-	title: "React + Tailwind + Vite",
-	url,
-	frame: {
-		width: 900,
-		height: 700,
-		x: 200,
-		y: 200,
-	},
+const service = new GitnocularsService({
+	gitPath: git?.path ?? null,
+	store: new RepoStore(join(Utils.paths.userData, "repos.json")),
 });
 
-console.log("React Tailwind Vite app started!");
+const rpc = createAppRpc({
+	service,
+	environment: { gitFound: git !== null, gitVersion: git?.version ?? null },
+});
+
+new BrowserWindow({
+	title: "Gitnoculars",
+	url: await mainViewUrl(),
+	rpc,
+	frame: { width: 1120, height: 780, x: 160, y: 120 },
+});

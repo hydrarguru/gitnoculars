@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { RepoStore } from "../../src/bun/store";
+import { makeTempDir, removeDir } from "../helpers/temp";
+
+let root: string;
+let storeFile: string;
+
+beforeEach(async () => {
+	root = await makeTempDir("store");
+	storeFile = join(root, "data", "repos.json");
+});
+
+afterEach(async () => {
+	await removeDir(root);
+});
+
+describe("RepoStore", () => {
+	test("starts empty when the file does not exist", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const listed = await store.list();
+		expect(listed).toEqual({ ok: true, value: [] });
+	});
+
+	test("persists an added repo and reads it back", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const added = await store.add("/work/one");
+		expect(added.ok).toBe(true);
+
+		const listed = await new RepoStore(storeFile, "darwin").list();
+		expect(listed.ok).toBe(true);
+		if (!listed.ok) return;
+		expect(listed.value).toHaveLength(1);
+		expect(listed.value[0]?.path).toBe("/work/one");
+		expect(typeof listed.value[0]?.id).toBe("string");
+	});
+
+	test("rejects a duplicate path regardless of case on macOS", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		await store.add("/work/one");
+
+		const duplicate = await store.add("/work/One");
+		expect(duplicate).toEqual({
+			ok: false,
+			error: { code: "duplicate", message: expect.stringContaining("/work/one") },
+		});
+	});
+
+	test("keeps case-sensitive paths distinct on Linux", async () => {
+		const store = new RepoStore(storeFile, "linux");
+		await store.add("/work/one");
+		const added = await store.add("/work/One");
+		expect(added.ok).toBe(true);
+	});
+
+	test("removes only the requested repo", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const first = await store.add("/work/one");
+		await store.add("/work/two");
+		if (!first.ok) throw new Error("fixture add failed");
+
+		const removed = await store.remove(first.value.id);
+		expect(removed.ok).toBe(true);
+
+		const listed = await store.list();
+		if (!listed.ok) return;
+		expect(listed.value.map((repo) => repo.path)).toEqual(["/work/two"]);
+	});
+
+	test("reports an unknown id instead of silently ignoring it", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		const removed = await store.remove("nope");
+		expect(removed).toEqual({
+			ok: false,
+			error: { code: "unknown_repo", message: expect.stringContaining("nope") },
+		});
+	});
+
+	test("does not overwrite a corrupt store file", async () => {
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(join(root, "data"), { recursive: true });
+		writeFileSync(storeFile, "{not json");
+
+		const store = new RepoStore(storeFile, "darwin");
+		const listed = await store.list();
+		expect(listed.ok).toBe(false);
+		if (listed.ok) return;
+		expect(listed.error.code).toBe("store_failed");
+
+		const added = await store.add("/work/one");
+		expect(added.ok).toBe(false);
+		expect(readFileSync(storeFile, "utf8")).toBe("{not json");
+	});
+
+	test("writes valid JSON with a schema version", async () => {
+		const store = new RepoStore(storeFile, "darwin");
+		await store.add("/work/one");
+
+		const parsed = JSON.parse(readFileSync(storeFile, "utf8"));
+		expect(parsed.schemaVersion).toBe(1);
+		expect(parsed.repos).toHaveLength(1);
+	});
+});

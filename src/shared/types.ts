@@ -1,0 +1,130 @@
+import type { RPCSchema } from "electrobun/main";
+
+export type RepoId = string;
+
+export type ErrorCode =
+	| "git_not_found"
+	| "invalid_path"
+	| "not_a_repo"
+	| "duplicate"
+	| "unknown_repo"
+	| "path_missing"
+	| "ownership"
+	| "timeout"
+	| "fetch_failed"
+	| "no_upstream"
+	| "dirty_tree"
+	| "unknown_branch"
+	| "switch_failed"
+	| "diff_failed"
+	| "status_failed"
+	| "dialog_failed"
+	| "store_failed";
+
+export interface AppFailure {
+	code: ErrorCode;
+	message: string;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: AppFailure };
+
+export interface AppEnvironment {
+	gitFound: boolean;
+	gitVersion: string | null;
+}
+
+export interface RepoRef {
+	id: RepoId;
+	name: string;
+	path: string;
+}
+
+export type ChangeKind = "tracked" | "untracked" | "conflicted";
+
+export interface ChangedFile {
+	path: string;
+	origPath?: string;
+	kind: ChangeKind;
+	indexStatus: string;
+	workingStatus: string;
+}
+
+export interface ChangeSummary {
+	staged: number;
+	modified: number;
+	untracked: number;
+	conflicted: number;
+	total: number;
+}
+
+export interface RepoStatus {
+	head: string | null;
+	branch: string | null;
+	detached: boolean;
+	upstream: string | null;
+	ahead: number | null;
+	behind: number | null;
+	changes: ChangeSummary;
+	files: ChangedFile[];
+	lastFetch: number | null;
+}
+
+export interface BranchEntry {
+	name: string;
+	kind: "local" | "remote";
+	current: boolean;
+	upstream: string | null;
+	head: string;
+}
+
+export type DiffMode = "working" | "staged" | "incoming" | "outgoing";
+
+export interface DiffResult {
+	mode: DiffMode;
+	patch: string;
+	truncated: boolean;
+}
+
+export interface FetchOutcome {
+	id: RepoId;
+	ok: boolean;
+	error?: AppFailure;
+}
+
+export interface FetchAllResult {
+	results: FetchOutcome[];
+	error?: AppFailure;
+}
+
+export interface SwitchResult {
+	branch: string;
+}
+
+export interface AppRPC {
+	bun: RPCSchema<{
+		requests: {
+			getEnvironment: { params: {}; response: Result<AppEnvironment> };
+			pickRepoFolder: { params: {}; response: Result<string[]> };
+			addRepo: { params: { path: string }; response: Result<RepoRef> };
+			removeRepo: { params: { id: RepoId }; response: Result<void> };
+			listRepos: { params: {}; response: Result<RepoRef[]> };
+			getStatus: { params: { id: RepoId }; response: Result<RepoStatus> };
+			fetchRepo: { params: { id: RepoId }; response: Result<void> };
+			fetchAll: { params: {}; response: FetchAllResult };
+			listBranches: { params: { id: RepoId }; response: Result<BranchEntry[]> };
+			switchBranch: {
+				params: { id: RepoId; branch: string };
+				response: Result<SwitchResult>;
+			};
+			getDiff: {
+				params: { id: RepoId; mode: DiffMode };
+				response: Result<DiffResult>;
+			};
+		};
+		messages: {};
+	}>;
+	webview: RPCSchema<{
+		requests: {};
+		messages: {};
+	}>;
+}

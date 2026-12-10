@@ -1,0 +1,578 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdir, realpath, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { MAX_DIFF_BYTES, findGit } from "../../src/bun/git";
+import { GitnocularsService } from "../../src/bun/service";
+import { RepoStore } from "../../src/bun/store";
+import { normalizeTopLevel } from "../../src/shared/paths";
+import { git, makeTempDir, removeDir, writeFile } from "../helpers/temp";
+
+let root: string;
+
+beforeEach(async () => {
+	root = await makeTempDir("service");
+});
+
+afterEach(async () => {
+	await removeDir(root);
+});
+
+async function makeService(): Promise<GitnocularsService> {
+	const info = await findGit();
+	if (!info) throw new Error("git is required for integration tests");
+	return new GitnocularsService({
+		gitPath: info.path,
+		store: new RepoStore(join(root, "state", "repos.json")),
+	});
+}
+
+async function createRepo(name = "repo"): Promise<string> {
+	const repo = join(root, name);
+	await mkdir(repo, { recursive: true });
+	await git(repo, ["init", "-q", "-b", "main"]);
+	await writeFile(join(repo, "readme.txt"), "hello\n");
+	await git(repo, ["add", "readme.txt"]);
+	await git(repo, ["commit", "-qm", "initial"]);
+	return repo;
+}
+
+async function attachRemote(repo: string): Promise<string> {
+	const remote = join(root, "remote.git");
+	await git(root, ["init", "-q", "--bare", remote]);
+	await git(repo, ["remote", "add", "origin", remote]);
+	await git(repo, ["push", "-q", "-u", "origin", "main"]);
+	return remote;
+}
+
+async function addRepo(service: GitnocularsService, path: string): Promise<string> {
+	const added = await service.addRepo(path);
+	if (!added.ok) throw new Error(`addRepo failed: ${added.error.message}`);
+	return added.value.id;
+}
+
+describe("addRepo", () => {
+	test("rejects a folder that is not a git work tree", async () => {
+		const plain = join(root, "plain");
+		await mkdir(plain);
+		const service = await makeService();
+
+		const result = await service.addRepo(plain);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("not_a_repo");
+	});
+
+	test("rejects a path that does not exist", async () => {
+		const service = await makeService();
+		const result = await service.addRepo(join(root, "missing"));
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_path");
+	});
+
+	test("rejects a relative path", async () => {
+		const service = await makeService();
+		const result = await service.addRepo("repo");
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_path");
+	});
+
+	test("stores the work tree root when given a subdirectory", async () => {
+		const repo = await createRepo();
+		const nested = join(repo, "sub", "dir");
+		await mkdir(nested, { recursive: true });
+		const service = await makeService();
+
+		const added = await service.addRepo(nested);
+
+		expect(added.ok).toBe(true);
+		if (!added.ok) return;
+		expect(added.value.path).toBe(normalizeTopLevel(await realpath(repo)));
+		expect(added.value.name).toBe("repo");
+	});
+
+	test("rejects a duplicate repository", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		await addRepo(service, repo);
+
+		const duplicate = await service.addRepo(repo);
+
+		expect(duplicate.ok).toBe(false);
+		if (duplicate.ok) return;
+		expect(duplicate.error.code).toBe("duplicate");
+	});
+
+	test("reports git as missing when it cannot be resolved", async () => {
+		const repo = await createRepo();
+		const service = new GitnocularsService({
+			gitPath: null,
+			store: new RepoStore(join(root, "state", "repos.json")),
+		});
+
+		const added = await service.addRepo(repo);
+
+		expect(added.ok).toBe(false);
+		if (added.ok) return;
+		expect(added.error.code).toBe("git_not_found");
+	});
+});
+
+describe("listRepos and removeRepo", () => {
+	test("lists added repositories and removes without touching disk", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const listed = await service.listRepos();
+		expect(listed.ok).toBe(true);
+		if (!listed.ok) return;
+		expect(listed.value).toEqual([{ id, name: "repo", path: normalizeTopLevel(await realpath(repo)) }]);
+
+		const removed = await service.removeRepo(id);
+		expect(removed.ok).toBe(true);
+		expect(existsSync(repo)).toBe(true);
+
+		const after = await service.listRepos();
+		if (!after.ok) return;
+		expect(after.value).toEqual([]);
+	});
+
+	test("reports an unknown repository id", async () => {
+		const service = await makeService();
+		const result = await service.getStatus("does-not-exist");
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("unknown_repo");
+	});
+
+	test("lists stored repos when git is unavailable", async () => {
+		const repo = await createRepo();
+		const store = new RepoStore(join(root, "state", "repos.json"));
+		await store.add(repo);
+		const service = new GitnocularsService({ gitPath: null, store });
+
+		const listed = await service.listRepos();
+
+		expect(listed.ok).toBe(true);
+		if (!listed.ok) return;
+		expect(listed.value).toHaveLength(1);
+	});
+});
+
+describe("getStatus", () => {
+	test("shows a clean branch with an upstream and a fetch time", async () => {
+		const repo = await createRepo();
+		await attachRemote(repo);
+		await git(repo, ["fetch", "-q", "origin"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value).toMatchObject({
+			branch: "main",
+			detached: false,
+			upstream: "origin/main",
+			ahead: 0,
+			behind: 0,
+			changes: { staged: 0, modified: 0, untracked: 0, conflicted: 0, total: 0 },
+			files: [],
+		});
+		expect(result.value.lastFetch).toBeGreaterThan(0);
+	});
+
+	test("counts modified, staged, and untracked files", async () => {
+		const repo = await createRepo();
+		await writeFile(join(repo, "staged.txt"), "new\n");
+		await git(repo, ["add", "staged.txt"]);
+		await writeFile(join(repo, "readme.txt"), "changed\n");
+		await writeFile(join(repo, "untracked.txt"), "loose\n");
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.changes).toEqual({
+			staged: 1,
+			modified: 1,
+			untracked: 1,
+			conflicted: 0,
+			total: 3,
+		});
+		expect(result.value.files.map((file) => file.path).sort()).toEqual([
+			"readme.txt",
+			"staged.txt",
+			"untracked.txt",
+		]);
+	});
+
+	test("marks a branch without upstream instead of showing 0/0", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.upstream).toBeNull();
+		expect(result.value.ahead).toBeNull();
+		expect(result.value.behind).toBeNull();
+		expect(result.value.lastFetch).toBeNull();
+	});
+
+	test("reports ahead, behind, and diverged counts", async () => {
+		const repo = await createRepo();
+		const remote = await attachRemote(repo);
+		const other = join(root, "other");
+		await git(root, ["clone", "-q", "-b", "main", remote, other]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		await writeFile(join(other, "remote.txt"), "remote\n");
+		await git(other, ["add", "."]);
+		await git(other, ["commit", "-qm", "remote change"]);
+		await git(other, ["push", "-q", "origin", "main"]);
+
+		await git(repo, ["fetch", "-q", "origin"]);
+		const behind = await service.getStatus(id);
+		expect(behind.ok).toBe(true);
+		if (behind.ok) expect([behind.value.ahead, behind.value.behind]).toEqual([0, 1]);
+
+		await writeFile(join(repo, "local.txt"), "local\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "local change"]);
+		const diverged = await service.getStatus(id);
+		expect(diverged.ok).toBe(true);
+		if (diverged.ok) expect([diverged.value.ahead, diverged.value.behind]).toEqual([1, 1]);
+	});
+
+	test("shows a detached HEAD with the commit and no branch", async () => {
+		const repo = await createRepo();
+		await git(repo, ["checkout", "-q", "--detach"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.detached).toBe(true);
+		expect(result.value.branch).toBeNull();
+		expect(result.value.head).toMatch(/^[0-9a-f]{40}$/);
+	});
+
+	test("reports a moved or deleted repository as missing", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		await rm(repo, { recursive: true, force: true });
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("path_missing");
+	});
+
+	test("reports a folder whose .git was removed as not a repository", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		await rm(join(repo, ".git"), { recursive: true, force: true });
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("not_a_repo");
+	});
+
+	test("works for a linked worktree and reads its fetch time", async () => {
+		const repo = await createRepo();
+		await attachRemote(repo);
+		const worktree = join(root, "worktree");
+		await git(repo, ["worktree", "add", "-q", worktree, "-b", "side"]);
+		await git(worktree, ["fetch", "-q", "origin"]);
+		const service = await makeService();
+		const id = await addRepo(service, worktree);
+
+		const result = await service.getStatus(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.branch).toBe("side");
+		expect(result.value.lastFetch).toBeGreaterThan(0);
+	});
+});
+
+describe("fetchRepo and fetchAll", () => {
+	test("fetching updates the fetch time and behind count", async () => {
+		const repo = await createRepo();
+		const remote = await attachRemote(repo);
+		const other = join(root, "other");
+		await git(root, ["clone", "-q", "-b", "main", remote, other]);
+		await writeFile(join(other, "remote.txt"), "remote\n");
+		await git(other, ["add", "."]);
+		await git(other, ["commit", "-qm", "remote change"]);
+		await git(other, ["push", "-q", "origin", "main"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const fetched = await service.fetchRepo(id);
+		expect(fetched.ok).toBe(true);
+
+		const status = await service.getStatus(id);
+		expect(status.ok).toBe(true);
+		if (!status.ok) return;
+		expect(status.value.lastFetch).toBeGreaterThan(0);
+		expect(status.value.behind).toBe(1);
+	});
+
+	test("reports a failing remote without hanging", async () => {
+		const repo = await createRepo();
+		await git(repo, ["remote", "add", "origin", join(root, "no-such-remote.git")]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.fetchRepo(id);
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("fetch_failed");
+	});
+
+	test("fetch-all completes healthy repos and flags the broken one", async () => {
+		const service = await makeService();
+		const healthy: string[] = [];
+		for (const name of ["one", "two", "three"]) {
+			const repo = await createRepo(name);
+			await attachRemote(repo);
+			healthy.push(await addRepo(service, repo));
+		}
+		const broken = await createRepo("broken");
+		await git(broken, ["remote", "add", "origin", join(root, "gone.git")]);
+		const brokenId = await addRepo(service, broken);
+
+		const results = await service.fetchAll();
+
+		expect(results.results).toHaveLength(4);
+		expect(results.results.filter((outcome) => outcome.ok).map((outcome) => outcome.id)).toEqual(
+			healthy,
+		);
+		const failed = results.results.find((outcome) => !outcome.ok);
+		expect(failed?.id).toBe(brokenId);
+		expect(failed?.error?.code).toBe("fetch_failed");
+	});
+});
+
+describe("listBranches and switchBranch", () => {
+	async function repoWithRemoteBranch() {
+		const repo = await createRepo();
+		const remote = await attachRemote(repo);
+		const other = join(root, "other");
+		await git(root, ["clone", "-q", "-b", "main", remote, other]);
+		await git(other, ["checkout", "-q", "-b", "feature"]);
+		await writeFile(join(other, "feature.txt"), "feature\n");
+		await git(other, ["add", "."]);
+		await git(other, ["commit", "-qm", "feature"]);
+		await git(other, ["push", "-q", "origin", "feature"]);
+		await git(repo, ["fetch", "-q", "origin"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		return { service, id, repo };
+	}
+
+	test("lists local branches plus remote-only branches", async () => {
+		const { service, id } = await repoWithRemoteBranch();
+
+		const result = await service.listBranches(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const names = result.value.map((branch) => branch.name).sort();
+		expect(names).toEqual(["main", "origin/feature"]);
+		expect(result.value.find((branch) => branch.current)?.name).toBe("main");
+		expect(result.value.find((branch) => branch.name === "origin/feature")?.kind).toBe("remote");
+	});
+
+	test("switches to a local branch on a clean tree", async () => {
+		const { service, id } = await repoWithRemoteBranch();
+		await git(join(root, "repo"), ["branch", "other"]);
+
+		const switched = await service.switchBranch(id, "other");
+		expect(switched.ok).toBe(true);
+
+		const status = await service.getStatus(id);
+		if (status.ok) expect(status.value.branch).toBe("other");
+	});
+
+	test("refuses to switch when tracked changes exist and changes nothing", async () => {
+		const { service, id, repo } = await repoWithRemoteBranch();
+		await git(repo, ["branch", "other"]);
+		await writeFile(join(repo, "readme.txt"), "dirty\n");
+
+		const switched = await service.switchBranch(id, "other");
+
+		expect(switched.ok).toBe(false);
+		if (switched.ok) return;
+		expect(switched.error.code).toBe("dirty_tree");
+		const status = await service.getStatus(id);
+		if (status.ok) expect(status.value.branch).toBe("main");
+	});
+
+	test("allows a switch when only untracked files exist", async () => {
+		const { service, id, repo } = await repoWithRemoteBranch();
+		await git(repo, ["branch", "other"]);
+		await writeFile(join(repo, "loose.txt"), "loose\n");
+
+		const switched = await service.switchBranch(id, "other");
+
+		expect(switched.ok).toBe(true);
+		const status = await service.getStatus(id);
+		if (status.ok) expect(status.value.branch).toBe("other");
+	});
+
+	test("creates a tracking branch from a remote-only branch", async () => {
+		const { service, id } = await repoWithRemoteBranch();
+
+		const switched = await service.switchBranch(id, "origin/feature");
+
+		expect(switched.ok).toBe(true);
+		const status = await service.getStatus(id);
+		expect(status.ok).toBe(true);
+		if (!status.ok) return;
+		expect(status.value.branch).toBe("feature");
+		expect(status.value.upstream).toBe("origin/feature");
+	});
+
+	test("rejects a branch that was not listed", async () => {
+		const { service, id } = await repoWithRemoteBranch();
+		const before = await service.getStatus(id);
+
+		const switched = await service.switchBranch(id, "--orphan");
+
+		expect(switched.ok).toBe(false);
+		if (switched.ok) return;
+		expect(switched.error.code).toBe("unknown_branch");
+		const after = await service.getStatus(id);
+		if (before.ok && after.ok) expect(after.value.branch).toBe(before.value.branch);
+	});
+});
+
+describe("getDiff", () => {
+	async function serviceWithRepo() {
+		const repo = await createRepo();
+		await attachRemote(repo);
+		await git(repo, ["fetch", "-q", "origin"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		return { service, id, repo };
+	}
+
+	test("shows working tree changes", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		await writeFile(join(repo, "readme.txt"), "hello\nworld\n");
+
+		const result = await service.getDiff(id, "working");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("+world");
+		expect(result.value.truncated).toBe(false);
+	});
+
+	test("shows staged changes separately from working changes", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		await writeFile(join(repo, "staged.txt"), "staged\n");
+		await git(repo, ["add", "staged.txt"]);
+
+		const staged = await service.getDiff(id, "staged");
+		const working = await service.getDiff(id, "working");
+
+		expect(staged.ok && staged.value.patch.includes("+staged")).toBe(true);
+		expect(working.ok && working.value.patch.includes("staged.txt")).toBe(false);
+	});
+
+	test("shows incoming changes from upstream", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		const remote = join(root, "remote.git");
+		const other = join(root, "other");
+		await git(root, ["clone", "-q", "-b", "main", remote, other]);
+		await writeFile(join(other, "incoming.txt"), "from upstream\n");
+		await git(other, ["add", "."]);
+		await git(other, ["commit", "-qm", "incoming"]);
+		await git(other, ["push", "-q", "origin", "main"]);
+		await git(repo, ["fetch", "-q", "origin"]);
+
+		const result = await service.getDiff(id, "incoming");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("+from upstream");
+	});
+
+	test("shows outgoing changes against upstream", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		await writeFile(join(repo, "outgoing.txt"), "from local\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "outgoing"]);
+
+		const result = await service.getDiff(id, "outgoing");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("+from local");
+	});
+
+	test("reports no upstream rather than running a failing diff", async () => {
+		const repo = await createRepo("solo");
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getDiff(id, "incoming");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("no_upstream");
+	});
+
+	test("flags an oversized diff as truncated", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		const giant = Array.from({ length: 30_000 }, (_, index) => `line ${index} ${"x".repeat(80)}`);
+		await writeFile(join(repo, "giant.txt"), giant.join("\n"));
+		await git(repo, ["add", "giant.txt"]);
+		await git(repo, ["commit", "-qm", "giant"]);
+		const changed = giant.map((line) => `${line} changed`);
+		await writeFile(join(repo, "giant.txt"), changed.join("\n"));
+
+		const result = await service.getDiff(id, "working");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.truncated).toBe(true);
+		expect(Buffer.byteLength(result.value.patch, "utf8")).toBeLessThanOrEqual(MAX_DIFF_BYTES);
+	});
+
+	test("describes a binary change without dumping bytes", async () => {
+		const { service, id, repo } = await serviceWithRepo();
+		writeFileSync(join(repo, "blob.bin"), Buffer.from([0, 1, 2, 3]));
+		await git(repo, ["add", "blob.bin"]);
+		await git(repo, ["commit", "-qm", "binary"]);
+		writeFileSync(join(repo, "blob.bin"), Buffer.from([0, 9, 9, 9]));
+
+		const result = await service.getDiff(id, "working");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("Binary files");
+	});
+});

@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Hutch (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh
+          echo "$HOME/.hutch/bin" >> "$GITHUB_PATH"
+
+      - name: Install Hutch (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ([scriptblock]::Create((irm https://hutch.blackboard.sh/hutch/install.ps1)))
+          "$env:USERPROFILE\.hutch\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install dependencies
+        run: hutch run install
+
+      - name: Unit and integration tests
+        run: bun test
+
+      - name: Lint
+        run: npx oxlint --deny-warnings --format=agent
+
+      - name: Format check
+        run: npx oxfmt --check .
+
+      - name: Build packaged app
+        run: hutch electrobun build --env=stable
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitnoculars-${{ matrix.os }}
+          path: build/stable-*
+          if-no-files-found: warn

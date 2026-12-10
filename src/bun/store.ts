@@ -1,0 +1,126 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { fail, sameRepoPath } from "../shared/paths";
+import type { Result } from "../shared/types";
+
+export interface StoredRepo {
+	id: string;
+	path: string;
+	addedAt: string;
+}
+
+interface StoreFile {
+	schemaVersion: 1;
+	repos: StoredRepo[];
+}
+
+const SCHEMA_VERSION = 1;
+
+function isStoredRepo(value: unknown): value is StoredRepo {
+	if (typeof value !== "object" || value === null) return false;
+	const repo = value as Record<string, unknown>;
+	return (
+		typeof repo.id === "string" &&
+		typeof repo.path === "string" &&
+		typeof repo.addedAt === "string"
+	);
+}
+
+function isStoreFile(value: unknown): value is StoreFile {
+	if (typeof value !== "object" || value === null) return false;
+	const file = value as Record<string, unknown>;
+	return (
+		file.schemaVersion === SCHEMA_VERSION &&
+		Array.isArray(file.repos) &&
+		file.repos.every(isStoredRepo)
+	);
+}
+
+function storeFailure(message: string): Result<never> {
+	return fail("store_failed", message);
+}
+
+export class RepoStore {
+	constructor(
+		private readonly filePath: string,
+		readonly platform: NodeJS.Platform = process.platform,
+	) {}
+
+	async list(): Promise<Result<StoredRepo[]>> {
+		let raw: string;
+		try {
+			raw = await readFile(this.filePath, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				return { ok: true, value: [] };
+			}
+			return storeFailure(`Could not read the repository list: ${(error as Error).message}`);
+		}
+
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			return storeFailure(
+				`The repository list at ${this.filePath} is not valid JSON. Fix or remove it, then restart Gitnoculars.`,
+			);
+		}
+
+		if (!isStoreFile(parsed)) {
+			return storeFailure(
+				`The repository list at ${this.filePath} has an unexpected shape. Fix or remove it, then restart Gitnoculars.`,
+			);
+		}
+
+		return { ok: true, value: parsed.repos };
+	}
+
+	async add(path: string): Promise<Result<StoredRepo>> {
+		const listed = await this.list();
+		if (!listed.ok) return listed;
+
+		const duplicate = listed.value.find((repo) =>
+			sameRepoPath(repo.path, path, this.platform),
+		);
+		if (duplicate) {
+			return fail("duplicate", `Already tracking ${duplicate.path}.`);
+		}
+
+		const repo: StoredRepo = {
+			id: crypto.randomUUID(),
+			path,
+			addedAt: new Date().toISOString(),
+		};
+
+		const saved = await this.write([...listed.value, repo]);
+		if (!saved.ok) return saved;
+		return { ok: true, value: repo };
+	}
+
+	async remove(id: string): Promise<Result<void>> {
+		const listed = await this.list();
+		if (!listed.ok) return listed;
+
+		const remaining = listed.value.filter((repo) => repo.id !== id);
+		if (remaining.length === listed.value.length) {
+			return fail("unknown_repo", `No repository with id "${id}".`);
+		}
+
+		const saved = await this.write(remaining);
+		if (!saved.ok) return saved;
+		return { ok: true, value: undefined };
+	}
+
+	private async write(repos: StoredRepo[]): Promise<Result<void>> {
+		const contents: StoreFile = { schemaVersion: SCHEMA_VERSION, repos };
+		const temporary = `${this.filePath}.${process.pid}.tmp`;
+		try {
+			await mkdir(dirname(this.filePath), { recursive: true });
+			await writeFile(temporary, `${JSON.stringify(contents, null, 2)}\n`, "utf8");
+			await rename(temporary, this.filePath);
+			return { ok: true, value: undefined };
+		} catch (error) {
+			return storeFailure(`Could not save the repository list: ${(error as Error).message}`);
+		}
+	}
+}

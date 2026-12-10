@@ -2,9 +2,9 @@ import type { ElectrobunConfig } from "electrobun";
 
 export default {
 	app: {
-		name: "react-tailwind-vite",
-		identifier: "reacttailwindvite.electrobun.dev",
-		version: "0.0.1",
+		name: "Gitnoculars",
+		identifier: "dev.gitnoculars.app",
+		version: "0.1.0",
 	},
 	build: {
 		mainProcess: "bun",
@@ -20,12 +20,15 @@ export default {
 		watchIgnore: ["dist/**"],
 		mac: {
 			bundleCEF: false,
-		},
-		linux: {
-			bundleCEF: false,
+			icons: "icon.iconset",
 		},
 		win: {
 			bundleCEF: false,
+			icon: "assets/icon.ico",
+		},
+		linux: {
+			bundleCEF: false,
+			icon: "assets/icon.png",
 		},
 	},
 } satisfies ElectrobunConfig;
