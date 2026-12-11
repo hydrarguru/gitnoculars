@@ -5,7 +5,9 @@ repos you care about so you can see what changed, what is ahead or behind, and
 which branch each one is on without opening a terminal per repo.
 
 Pin the repos you reach for most, open any repo in your editor, or reveal it in
-the file manager. Packaged builds update themselves from GitHub Releases.
+the file manager. It remembers the sort order, the list or grid view, and the
+last repository you opened between launches. Packaged builds update themselves
+from GitHub Releases.
 
 It can fetch, switch branches, and read diffs. It cannot commit, pull, push,
 merge, rebase, stash, reset, clean, stage, or discard. Nothing in the app
@@ -37,6 +39,13 @@ common editors on `PATH`, then common editor app bundles on macOS. Set
 `GITNOCULARS_EDITOR` to an editor executable when launching from a terminal or
 in development to choose a specific one. Reveal opens the repo's folder in
 Finder, Explorer, or the file manager.
+
+## Menu commands
+
+On macOS the File menu mirrors the toolbar: Add Repository… (Cmd+O), Refresh
+(Cmd+R), and Fetch All (Cmd+Shift+R). Menu commands act on the overview, so if a
+repository is open they return to it first. Windows and Linux have no
+application menu; the toolbar buttons are the way in.
 
 ## Development
 

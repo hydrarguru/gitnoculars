@@ -6,13 +6,13 @@ Deferred from v1, in rough priority order.
 
 Scoped in [docs/roadmap-handoff.md](docs/roadmap-handoff.md), in phases:
 
-- A (0.5.0): macOS File menu actions, remember last repo and sort order, refuse a `repos.json` from a newer version.
 - B (0.6.0): per-repo fetch progress, background polling, diff view for untracked files.
 - C (0.7.0): commit graph viewer, read-only submodules.
 - D (0.8.0, needs owner sign-off): stage, commit, `pull --ff-only`, push, `stash push`, submodule init and update.
 
 ## Verification gaps
 
+- Preferences live in the webview's `localStorage` (`gitnoculars.view`, `gitnoculars.sort`, `gitnoculars.lastRepo`). Confirm they survive a relaunch under `views://` on WKWebView, WebView2, and WebKitGTK; if a platform forgets them, move them into `repos.json` behind a schema bump (roadmap A2).
 - Two Electrobun paths are still guesses: the Windows "dubious ownership" error and the Linux folder picker. CI launches the app but clicks through neither flow. Record findings in `docs/electrobun-notes.md` once they surface.
 
 ## Electrobun

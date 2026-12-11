@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { AppEnvironment, RepoRef } from "../shared/types";
-import { api } from "./api";
+import type { AppEnvironment, MenuAction, RepoRef } from "../shared/types";
+import { api, onMenuAction } from "./api";
 import { Icon } from "./Icon";
 import { Overview } from "./Overview";
+import { writeLastRepoId } from "./preferences";
 import { RepoDetail } from "./RepoDetail";
 import { Spinner } from "./StatusBadge";
 import { PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from "./ui";
@@ -23,6 +24,7 @@ function App() {
 	const [environmentError, setEnvironmentError] = useState<string | null>(null);
 	const [checking, setChecking] = useState(true);
 	const [selectedRepo, setSelectedRepo] = useState<RepoRef | null>(null);
+	const [pendingMenuAction, setPendingMenuAction] = useState<MenuAction | null>(null);
 	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
 	const [updateDismissed, setUpdateDismissed] = useState(false);
 	const [applyingUpdate, setApplyingUpdate] = useState(false);
@@ -39,6 +41,27 @@ function App() {
 			setEnvironmentError(result.error.message);
 		}
 	}, []);
+
+	const backToOverview = useCallback(() => {
+		writeLastRepoId(null);
+		setSelectedRepo(null);
+	}, []);
+
+	const openRepo = useCallback((repo: RepoRef) => {
+		writeLastRepoId(repo.id);
+		setSelectedRepo(repo);
+	}, []);
+
+	const handleMenuActionHandled = useCallback(() => setPendingMenuAction(null), []);
+
+	useEffect(
+		() =>
+			onMenuAction((action) => {
+				backToOverview();
+				setPendingMenuAction(action);
+			}),
+		[backToOverview],
+	);
 
 	useEffect(() => {
 		void checkEnvironment();
@@ -122,9 +145,15 @@ function App() {
 			</CenteredPanel>
 		);
 	} else if (selectedRepo !== null) {
-		content = <RepoDetail repo={selectedRepo} onBack={() => setSelectedRepo(null)} />;
+		content = <RepoDetail repo={selectedRepo} onBack={backToOverview} />;
 	} else {
-		content = <Overview onOpenRepo={setSelectedRepo} />;
+		content = (
+			<Overview
+				onOpenRepo={openRepo}
+				menuAction={pendingMenuAction}
+				onMenuActionHandled={handleMenuActionHandled}
+			/>
+		);
 	}
 
 	const showUpdate = updateVersion !== null && !updateDismissed;

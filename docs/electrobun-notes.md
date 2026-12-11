@@ -66,6 +66,28 @@ Requests declared under `bun.requests` are callable from the webview as
 callable from Bun. The default per-request timeout is 1000 ms, so long git calls
 need a larger `maxRequestTime` (Gitnoculars sets it per request).
 
+Fire-and-forget messages follow the same schema split, and the declaration
+names the side that _handles_ the message. A message the webview handles goes
+under `webview.messages`; Bun sends it with `rpc.send.<name>(payload)` on the
+object returned by `defineElectrobunRPC`, which `BrowserView` wires to the
+window's transport (`api/sdks/main/core/BrowserView.ts`, `initializeRpcTransport`).
+The webview handles it by passing `messages` to `Electroview.defineRPC`:
+
+```
+// mainview
+const rpc = Electroview.defineRPC<AppRPC>({
+  handlers: { requests: {}, messages: { menuAction: ({ action }) => ... } },
+});
+new Electroview({ rpc });
+
+// bun
+rpc.send.menuAction({ action });
+```
+
+`app-menu` events arrive on `ApplicationMenu.on("application-menu-clicked")`
+with the original action id decoded into `event.data.action`; the SDK's action
+scope prefixes and strips its own encoding, so menu ids are compared literally.
+
 ## Native APIs used
 
 - `Utils.openFileDialog({ canChooseDirectory: true, canChooseFiles: false,
@@ -98,9 +120,20 @@ The window uses `titleBarStyle: "hiddenInset"` on Darwin only, which keeps the
 traffic lights while letting the webview draw under the titlebar. The view
 reserves `--titlebar-inset` (28 px), renders a drag strip in that space, and
 reads `window.__electrobunPlatform` before React renders to enable the inset.
-Windows and Linux keep their native titlebar. Menu items that call app commands
-(Add repo, Refresh, Fetch all) are not wired; they need a Bun-to-webview
-message.
+Windows and Linux keep their native titlebar.
+
+The File menu carries Add Repository…, Refresh, and Fetch All beside Close
+Window. Clicks are forwarded to the webview as a `menuAction` message (see RPC
+above); the webview subscribes once in `App` and runs the same functions as the
+toolbar buttons in the overview. Because the overview is where those functions
+live, a menu command while a repository is open first returns to the overview
+and clears the remembered last repository, the same as the Back button.
+
+Accelerators are Electron-style strings (`o`, `r`, `shift+r`); the native
+rendering of the modifier glyphs is not covered by automated tests. Manual
+macOS check for each release: press each of Cmd+O, Cmd+R, and Cmd+Shift+R from
+the overview and confirm it matches the toolbar button, then open a repository
+and repeat once to confirm the app returns to the overview first.
 
 ## Updates
 

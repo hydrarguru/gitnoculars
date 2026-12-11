@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppFailure, OpenTarget, RepoId, RepoRef, RepoStatus } from "../shared/types";
+import type {
+	AppFailure,
+	MenuAction,
+	OpenTarget,
+	RepoId,
+	RepoRef,
+	RepoStatus,
+} from "../shared/types";
 import { api } from "./api";
 import {
 	aheadBehindLabel,
@@ -13,6 +20,15 @@ import {
 } from "./format";
 import { mapWithConcurrency } from "../shared/concurrency";
 import { Icon } from "./Icon";
+import {
+	readLastRepoId,
+	readSortMode,
+	readViewMode,
+	writeLastRepoId,
+	writeSortMode,
+	writeViewMode,
+	type ViewMode,
+} from "./preferences";
 import { RemoveButton } from "./RemoveButton";
 import { Badge, Spinner } from "./StatusBadge";
 import {
@@ -137,14 +153,13 @@ function RowActions({
 	);
 }
 
-type ViewMode = "list" | "grid";
-const VIEW_STORAGE_KEY = "gitnoculars.view";
-
-function loadViewMode(): ViewMode {
-	return localStorage.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "list";
+interface OverviewProps {
+	onOpenRepo: (repo: RepoRef) => void;
+	menuAction: MenuAction | null;
+	onMenuActionHandled: () => void;
 }
 
-export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }) {
+export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: OverviewProps) {
 	const [repos, setRepos] = useState<RepoRef[] | null>(null);
 	const [statuses, setStatuses] = useState<Record<RepoId, RowState>>({});
 	const [fetchErrors, setFetchErrors] = useState<Record<RepoId, AppFailure>>({});
@@ -152,8 +167,8 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	const [initialLoading, setInitialLoading] = useState(true);
 	const [adding, setAdding] = useState(false);
 	const [fetchingAll, setFetchingAll] = useState(false);
-	const [sortMode, setSortMode] = useState<SortMode>("name");
-	const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
+	const [sortMode, setSortMode] = useState<SortMode>(readSortMode);
+	const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
 	const [listError, setListError] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [fetchSummary, setFetchSummary] = useState<string | null>(null);
@@ -161,6 +176,8 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	const reposRef = useRef<RepoRef[] | null>(null);
 	const rowTokens = useRef(new Map<RepoId, number>());
 	const lastRefreshAt = useRef(0);
+	const restoredLastRepo = useRef(false);
+	const handledMenuAction = useRef<MenuAction | null>(null);
 
 	const loadStatus = useCallback(async (repo: RepoRef) => {
 		const token = (rowTokens.current.get(repo.id) ?? 0) + 1;
@@ -211,8 +228,20 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		reposRef.current = listed.value;
 		setRepos(listed.value);
 		setInitialLoading(false);
+
+		if (!restoredLastRepo.current) {
+			restoredLastRepo.current = true;
+			const lastRepoId = readLastRepoId();
+			const lastRepo = listed.value.find((repo) => repo.id === lastRepoId);
+			if (lastRepo !== undefined) {
+				onOpenRepo(lastRepo);
+				return;
+			}
+			if (lastRepoId !== null) writeLastRepoId(null);
+		}
+
 		await refreshStatuses(listed.value);
-	}, [refreshStatuses]);
+	}, [onOpenRepo, refreshStatuses]);
 
 	useEffect(() => {
 		void refreshAll();
@@ -228,7 +257,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		return () => window.removeEventListener("focus", onFocus);
 	}, [refreshStatuses]);
 
-	async function handleAddRepo() {
+	const handleAddRepo = useCallback(async () => {
 		setActionError(null);
 		setAdding(true);
 		try {
@@ -248,7 +277,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		} finally {
 			setAdding(false);
 		}
-	}
+	}, [refreshAll]);
 
 	async function handleRemoveRepo(id: RepoId) {
 		setActionError(null);
@@ -295,7 +324,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		await loadStatus(repo);
 	}
 
-	async function handleFetchAll() {
+	const handleFetchAll = useCallback(async () => {
 		setActionError(null);
 		setFetchingAll(true);
 		const list = reposRef.current ?? [];
@@ -319,7 +348,25 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 			setFetchingAll(false);
 			setFetchingRows({});
 		}
-	}
+	}, [refreshStatuses]);
+
+	useEffect(() => {
+		if (menuAction === null) {
+			handledMenuAction.current = null;
+			return;
+		}
+		// StrictMode replays effects, so remember the action to never run it twice.
+		if (handledMenuAction.current === menuAction) return;
+		handledMenuAction.current = menuAction;
+
+		const handlers = {
+			"add-repo": handleAddRepo,
+			refresh: refreshAll,
+			"fetch-all": handleFetchAll,
+		};
+		void handlers[menuAction]();
+		onMenuActionHandled();
+	}, [menuAction, handleAddRepo, refreshAll, handleFetchAll, onMenuActionHandled]);
 
 	const rows: Row[] = (repos ?? []).map((repo) => {
 		const state = statuses[repo.id] ?? { loading: true };
@@ -338,7 +385,12 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 
 	function selectViewMode(mode: ViewMode) {
 		setViewMode(mode);
-		localStorage.setItem(VIEW_STORAGE_KEY, mode);
+		writeViewMode(mode);
+	}
+
+	function selectSortMode(mode: SortMode) {
+		setSortMode(mode);
+		writeSortMode(mode);
 	}
 
 	return (
@@ -359,7 +411,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 							Sort
 							<select
 								value={sortMode}
-								onChange={(event) => setSortMode(event.target.value as SortMode)}
+								onChange={(event) => selectSortMode(event.target.value as SortMode)}
 								className={SELECT_FIELD}
 							>
 								<option value="name">Name</option>

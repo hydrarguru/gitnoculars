@@ -1,6 +1,7 @@
 import { ApplicationMenu, BrowserWindow, Updater, Utils } from "electrobun/main";
 import { join } from "node:path";
 import { findGit } from "./git";
+import { addRepoItem, fetchAllItem, menuActionFor, refreshItem } from "./menu";
 import { createAppRpc } from "./rpc";
 import { GitnocularsService } from "./service";
 import { RepoStore } from "./store";
@@ -9,7 +10,7 @@ const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
 const PROJECT_URL = "https://github.com/hydrarguru/gitnoculars";
 
-function installMacMenu() {
+function installMacMenu(rpc: ReturnType<typeof createAppRpc>) {
 	ApplicationMenu.setApplicationMenu([
 		{
 			label: "Gitnoculars",
@@ -25,7 +26,14 @@ function installMacMenu() {
 		},
 		{
 			label: "File",
-			submenu: [{ role: "close", label: "Close Window" }],
+			submenu: [
+				addRepoItem,
+				{ type: "separator" },
+				refreshItem,
+				fetchAllItem,
+				{ type: "separator" },
+				{ role: "close", label: "Close Window" },
+			],
 		},
 		{
 			label: "Edit",
@@ -56,6 +64,8 @@ function installMacMenu() {
 
 	ApplicationMenu.on("application-menu-clicked", (event) => {
 		const data = (event as { data?: { action?: string } }).data;
+		const action = menuActionFor(data?.action);
+		if (action !== null) rpc.send.menuAction({ action });
 		if (data?.action === "open-project") Utils.openExternal(PROJECT_URL);
 	});
 }
@@ -93,7 +103,7 @@ const rpc = createAppRpc({
 	},
 });
 
-if (process.platform === "darwin") installMacMenu();
+if (process.platform === "darwin") installMacMenu(rpc);
 
 new BrowserWindow({
 	title: "Gitnoculars",

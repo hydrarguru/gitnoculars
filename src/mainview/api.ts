@@ -1,4 +1,4 @@
-import { Electroview, createRPC } from "electrobun/view";
+import { Electroview } from "electrobun/view";
 import type {
 	AppEnvironment,
 	AppRPC,
@@ -7,6 +7,7 @@ import type {
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
+	MenuAction,
 	OpenTarget,
 	RepoId,
 	RepoRef,
@@ -16,8 +17,27 @@ import type {
 	UpdateCheck,
 } from "../shared/types";
 
-const rpc = createRPC<AppRPC["webview"], AppRPC["bun"]>({
+type MenuActionHandler = (action: MenuAction) => void;
+
+const menuActionHandlers = new Set<MenuActionHandler>();
+
+export function onMenuAction(handler: MenuActionHandler): () => void {
+	menuActionHandlers.add(handler);
+	return () => {
+		menuActionHandlers.delete(handler);
+	};
+}
+
+const rpc = Electroview.defineRPC<AppRPC>({
 	maxRequestTime: 10 * 60 * 1000,
+	handlers: {
+		requests: {},
+		messages: {
+			menuAction: ({ action }) => {
+				for (const handler of menuActionHandlers) handler(action);
+			},
+		},
+	},
 });
 
 new Electroview({ rpc });

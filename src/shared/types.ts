@@ -47,6 +47,8 @@ export interface RepoRef {
 
 export type OpenTarget = "editor" | "fileManager";
 
+export type MenuAction = "add-repo" | "refresh" | "fetch-all";
+
 export interface UpdateCheck {
 	currentVersion: string;
 	version: string;
@@ -175,6 +177,8 @@ export interface AppRPC {
 	}>;
 	webview: RPCSchema<{
 		requests: {};
-		messages: {};
+		messages: {
+			menuAction: { action: MenuAction };
+		};
 	}>;
 }
