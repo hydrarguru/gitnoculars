@@ -90,4 +90,49 @@ describe("createGitRunner", () => {
 		expect(result.timedOut).toBe(true);
 		expect(Date.now() - started).toBeLessThan(5000);
 	});
+
+	test("streams stderr lines split on CR and LF and keeps the final output", async () => {
+		if (process.platform === "win32") return;
+		const script = join(root, "progress.sh");
+		writeFileSync(
+			script,
+			"#!/bin/sh\nprintf 'first line\\rsecond line\\nthird line\\r\\n' >&2\nprintf 'stdout data'\nexit 3\n",
+		);
+		chmodSync(script, 0o755);
+
+		const runner = createGitRunner(script);
+		const options = { cwd: root, timeoutMs: 5000, readOnly: true };
+		const lines: string[] = [];
+		const streamed = await runner.runStreaming([], options, (line) => lines.push(line));
+		const plain = await runner.run([], options);
+
+		expect(lines).toEqual(["first line", "second line", "third line"]);
+		expect(streamed.stdout).toBe(plain.stdout);
+		expect(streamed.stderr).toBe(plain.stderr);
+		expect(streamed.exitCode).toBe(3);
+		expect(streamed.exitCode).toBe(plain.exitCode);
+		expect(streamed.timedOut).toBe(false);
+		expect(streamed.truncated).toBe(false);
+	});
+
+	test("drains stdout while streaming so a large output does not block", async () => {
+		if (process.platform === "win32") return;
+		const script = join(root, "flood-stream.sh");
+		writeFileSync(
+			script,
+			"#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' 'a'\nprintf 'tail line\\r' >&2\n",
+		);
+		chmodSync(script, 0o755);
+
+		const runner = createGitRunner(script);
+		const lines: string[] = [];
+		const result = await runner.runStreaming(
+			[],
+			{ cwd: root, timeoutMs: 5000, readOnly: true },
+			(line) => lines.push(line),
+		);
+
+		expect(result.stdout).toHaveLength(200000);
+		expect(lines).toEqual(["tail line"]);
+	});
 });

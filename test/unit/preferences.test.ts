@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { PreferenceStorage } from "../../src/mainview/preferences";
 import {
+	parseAutoFetch,
 	parseLastRepoId,
 	parseSortMode,
 	parseViewMode,
+	readAutoFetch,
 	readLastRepoId,
 	readSortMode,
 	readViewMode,
+	writeAutoFetch,
 	writeLastRepoId,
 	writeSortMode,
 	writeViewMode,
@@ -15,6 +18,7 @@ import {
 const VIEW_KEY = "gitnoculars.view";
 const SORT_KEY = "gitnoculars.sort";
 const LAST_REPO_KEY = "gitnoculars.lastRepo";
+const AUTO_FETCH_KEY = "gitnoculars.autoFetch";
 
 function makeStorage(values: Record<string, string> = {}) {
 	const entries = new Map(Object.entries(values));
@@ -66,6 +70,14 @@ describe("parse helpers", () => {
 		expect(parseLastRepoId("")).toBeNull();
 		expect(parseLastRepoId("repo-1")).toBe("repo-1");
 	});
+
+	test("auto-fetch is on only for the stored on value", () => {
+		expect(parseAutoFetch(null)).toBe(false);
+		expect(parseAutoFetch("")).toBe(false);
+		expect(parseAutoFetch("off")).toBe(false);
+		expect(parseAutoFetch("1")).toBe(false);
+		expect(parseAutoFetch("on")).toBe(true);
+	});
 });
 
 describe("reads", () => {
@@ -74,13 +86,20 @@ describe("reads", () => {
 		expect(readViewMode(store)).toBe("list");
 		expect(readSortMode(store)).toBe("name");
 		expect(readLastRepoId(store)).toBeNull();
+		expect(readAutoFetch(store)).toBe(false);
 	});
 
 	test("invalid stored values read as defaults", () => {
-		const store = makeStorage({ [VIEW_KEY]: "wide", [SORT_KEY]: "size", [LAST_REPO_KEY]: "" });
+		const store = makeStorage({
+			[VIEW_KEY]: "wide",
+			[SORT_KEY]: "size",
+			[LAST_REPO_KEY]: "",
+			[AUTO_FETCH_KEY]: "yes",
+		});
 		expect(readViewMode(store)).toBe("list");
 		expect(readSortMode(store)).toBe("name");
 		expect(readLastRepoId(store)).toBeNull();
+		expect(readAutoFetch(store)).toBe(false);
 	});
 
 	test("valid stored values read back", () => {
@@ -88,10 +107,12 @@ describe("reads", () => {
 			[VIEW_KEY]: "grid",
 			[SORT_KEY]: "attention",
 			[LAST_REPO_KEY]: "repo-1",
+			[AUTO_FETCH_KEY]: "on",
 		});
 		expect(readViewMode(store)).toBe("grid");
 		expect(readSortMode(store)).toBe("attention");
 		expect(readLastRepoId(store)).toBe("repo-1");
+		expect(readAutoFetch(store)).toBe(true);
 	});
 
 	test("a throwing storage API still yields defaults", () => {
@@ -99,12 +120,14 @@ describe("reads", () => {
 		expect(readViewMode(store)).toBe("list");
 		expect(readSortMode(store)).toBe("name");
 		expect(readLastRepoId(store)).toBeNull();
+		expect(readAutoFetch(store)).toBe(false);
 	});
 
 	test("an unavailable storage still yields defaults", () => {
 		expect(readViewMode(null)).toBe("list");
 		expect(readSortMode(null)).toBe("name");
 		expect(readLastRepoId(null)).toBeNull();
+		expect(readAutoFetch(null)).toBe(false);
 	});
 });
 
@@ -114,13 +137,24 @@ describe("writes", () => {
 		writeViewMode("grid", store);
 		writeSortMode("attention", store);
 		writeLastRepoId("repo-1", store);
+		writeAutoFetch(true, store);
 
 		expect(store.getItem(VIEW_KEY)).toBe("grid");
 		expect(store.getItem(SORT_KEY)).toBe("attention");
 		expect(store.getItem(LAST_REPO_KEY)).toBe("repo-1");
+		expect(store.getItem(AUTO_FETCH_KEY)).toBe("on");
 		expect(readViewMode(store)).toBe("grid");
 		expect(readSortMode(store)).toBe("attention");
 		expect(readLastRepoId(store)).toBe("repo-1");
+		expect(readAutoFetch(store)).toBe(true);
+	});
+
+	test("turning auto-fetch off overwrites the stored value", () => {
+		const store = makeStorage({ [AUTO_FETCH_KEY]: "on" });
+		writeAutoFetch(false, store);
+
+		expect(store.getItem(AUTO_FETCH_KEY)).toBe("off");
+		expect(readAutoFetch(store)).toBe(false);
 	});
 
 	test("clearing the last repo removes the stored value", () => {
@@ -137,6 +171,7 @@ describe("writes", () => {
 		expect(() => writeSortMode("attention", store)).not.toThrow();
 		expect(() => writeLastRepoId("repo-1", store)).not.toThrow();
 		expect(() => writeLastRepoId(null, store)).not.toThrow();
+		expect(() => writeAutoFetch(true, store)).not.toThrow();
 	});
 
 	test("writes to an unavailable storage do not throw", () => {
@@ -144,5 +179,6 @@ describe("writes", () => {
 		expect(() => writeSortMode("attention", null)).not.toThrow();
 		expect(() => writeLastRepoId("repo-1", null)).not.toThrow();
 		expect(() => writeLastRepoId(null, null)).not.toThrow();
+		expect(() => writeAutoFetch(true, null)).not.toThrow();
 	});
 });

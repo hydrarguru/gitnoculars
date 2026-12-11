@@ -103,6 +103,11 @@ const rpc = createAppRpc({
 	},
 });
 
+service.setFetchNotifier({
+	progress: (progress) => rpc.send.fetchProgress(progress),
+	done: (done) => rpc.send.fetchDone(done),
+});
+
 if (process.platform === "darwin") installMacMenu(rpc);
 
 new BrowserWindow({

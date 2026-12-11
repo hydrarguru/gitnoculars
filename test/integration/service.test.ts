@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { MAX_DIFF_BYTES, findGit } from "../../src/bun/git";
@@ -7,6 +7,7 @@ import { COMMIT_PAGE_SIZE } from "../../src/bun/commits";
 import { GitnocularsService } from "../../src/bun/service";
 import { RepoStore } from "../../src/bun/store";
 import { normalizeTopLevel } from "../../src/shared/paths";
+import type { FetchDone, FetchProgress } from "../../src/shared/types";
 import { git, makeTempDir, removeDir, writeFile } from "../helpers/temp";
 
 let root: string;
@@ -50,6 +51,18 @@ async function addRepo(service: GitnocularsService, path: string): Promise<strin
 	const added = await service.addRepo(path);
 	if (!added.ok) throw new Error(`addRepo failed: ${added.error.message}`);
 	return added.value.id;
+}
+
+function recordFetchEvents(service: GitnocularsService): {
+	progress: FetchProgress[];
+	done: FetchDone[];
+} {
+	const events = { progress: [] as FetchProgress[], done: [] as FetchDone[] };
+	service.setFetchNotifier({
+		progress: (event) => events.progress.push(event),
+		done: (event) => events.done.push(event),
+	});
+	return events;
 }
 
 describe("addRepo", () => {
@@ -358,6 +371,7 @@ describe("fetchRepo and fetchAll", () => {
 		const repo = await createRepo();
 		await git(repo, ["remote", "add", "origin", join(root, "no-such-remote.git")]);
 		const service = await makeService();
+		const events = recordFetchEvents(service);
 		const id = await addRepo(service, repo);
 
 		const result = await service.fetchRepo(id);
@@ -365,6 +379,69 @@ describe("fetchRepo and fetchAll", () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.error.code).toBe("fetch_failed");
+		expect(result.error.message.startsWith("Fetch failed:")).toBe(true);
+		expect(events.done).toEqual([{ id, ok: false }]);
+	});
+
+	test("streams progress and one done for a successful fetch", async () => {
+		const repo = await createRepo();
+		const remote = await attachRemote(repo);
+		const other = join(root, "other");
+		await git(root, ["clone", "-q", "-b", "main", remote, other]);
+		for (let index = 0; index < 120; index += 1) {
+			const name = `bulk-${index}.txt`;
+			await writeFile(join(other, name), `${name} `.repeat(1500));
+		}
+		await git(other, ["add", "."]);
+		await git(other, ["commit", "-qm", "bulk"]);
+		await git(other, ["push", "-q", "origin", "main"]);
+
+		const service = await makeService();
+		const events = recordFetchEvents(service);
+		const id = await addRepo(service, repo);
+
+		const result = await service.fetchRepo(id);
+
+		expect(result).toEqual({ ok: true, value: undefined });
+		expect(events.done).toEqual([{ id, ok: true }]);
+		expect(events.progress.length).toBeGreaterThan(0);
+		expect(events.progress.every((event) => event.id === id)).toBe(true);
+		expect(events.progress.some((event) => event.phase === "Receiving objects")).toBe(true);
+	});
+
+	test("serializes concurrent fetches on the same repository", async () => {
+		if (process.platform === "win32") return;
+		const info = await findGit();
+		if (!info) throw new Error("git is required for integration tests");
+		const repo = await createRepo();
+		await attachRemote(repo);
+		const log = join(root, "fetch-order.log");
+		const script = join(root, "gated-git.sh");
+		writeFileSync(
+			script,
+			`#!/bin/sh
+case " $* " in
+	*" fetch "*)
+		printf 'start\\n' >> '${log}'
+		sleep 0.3
+		printf 'end\\n' >> '${log}'
+		;;
+esac
+exec '${info.path}' "$@"
+`,
+		);
+		chmodSync(script, 0o755);
+		const service = new GitnocularsService({
+			gitPath: script,
+			store: new RepoStore(join(root, "state", "repos.json")),
+		});
+		const id = await addRepo(service, repo);
+
+		const results = await Promise.all([service.fetchRepo(id), service.fetchRepo(id)]);
+
+		expect(results.every((result) => result.ok)).toBe(true);
+		const order = (await Bun.file(log).text()).trim().split("\n");
+		expect(order).toEqual(["start", "end", "start", "end"]);
 	});
 
 	test("fetch-all completes healthy repos and flags the broken one", async () => {
@@ -748,5 +825,63 @@ describe("getDiff", () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.value.patch).toContain("Binary files");
+	});
+});
+
+describe("getUntrackedDiff", () => {
+	test("renders an untracked text file as a new file patch", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		await writeFile(join(repo, "notes.txt"), "first line\nsecond line\n");
+
+		const result = await service.getUntrackedDiff(id, "notes.txt");
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("new file mode 100644");
+		expect(result.value.patch).toContain("+first line");
+		expect(result.value.patch).toContain("+second line");
+		expect(result.value.truncated).toBe(false);
+	});
+
+	test("refuses a path that is not an untracked status entry", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getUntrackedDiff(id, "readme.txt");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_path");
+	});
+
+	test("refuses an untracked path that escapes the repository", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		await writeFile(join(root, "outside.txt"), "outside\n");
+		await writeFile(join(repo, "inside.txt"), "inside\n");
+
+		const result = await service.getUntrackedDiff(id, "../outside.txt");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_path");
+	});
+
+	test("reports a binary untracked file without dumping bytes", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		writeFileSync(join(repo, "blob.bin"), Buffer.from([0, 1, 2, 3]));
+
+		const result = await service.getUntrackedDiff(id, "blob.bin");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("diff_failed");
+		expect(result.error.message).toContain("binary");
 	});
 });

@@ -9,7 +9,10 @@ the file manager. It remembers the sort order, the list or grid view, and the
 last repository you opened between launches. Packaged builds update themselves
 from GitHub Releases.
 
-It can fetch, switch branches, and read diffs. It cannot commit, pull, push,
+It can fetch, switch branches, and read diffs. Fetches show live progress per
+repository, and statuses refresh every minute while the window is focused. The
+header toggle can also fetch every 15 minutes for you. Untracked files open as
+an all-added diff from the changed-file list. It cannot commit, pull, push,
 merge, rebase, stash, reset, clean, stage, or discard. Nothing in the app
 destroys work.
 

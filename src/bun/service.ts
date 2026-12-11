@@ -10,7 +10,9 @@ import type {
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
+	FetchDone,
 	FetchOutcome,
+	FetchProgress,
 	RepoId,
 	RepoRef,
 	RepoStatus,
@@ -20,6 +22,7 @@ import type {
 import { COMMIT_PAGE_SIZE, commitLogArgs, parseLog } from "./commits";
 import { commitWebUrl, remoteWebUrl } from "./remote";
 import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
+import { parseProgressLine } from "./fetchProgress";
 import {
 	FETCH_TIMEOUT_MS,
 	MAX_DIFF_BYTES,
@@ -31,6 +34,7 @@ import {
 import { localNameFor, parseForEachRef, selectBranches, switchArgs } from "./branches";
 import { fetchHeadMtimeMs, parseStatus } from "./status";
 import type { RepoStore, StoredRepo } from "./store";
+import { findUntrackedEntry, untrackedDiff } from "./untracked";
 
 export interface ServiceDeps {
 	gitPath: string | null;
@@ -38,9 +42,15 @@ export interface ServiceDeps {
 	platform?: NodeJS.Platform;
 }
 
+export interface FetchNotifier {
+	progress(progress: FetchProgress): void;
+	done(done: FetchDone): void;
+}
+
 const GIT_MISSING =
 	"Git was not found on this system. Install Git, make sure it is on PATH, then restart Gitnoculars.";
 const FETCH_CONCURRENCY = 3;
+const FETCH_PROGRESS_INTERVAL_MS = 100;
 
 function toRepoRef(repo: StoredRepo, platform: NodeJS.Platform): RepoRef {
 	return {
@@ -54,12 +64,25 @@ function toRepoRef(repo: StoredRepo, platform: NodeJS.Platform): RepoRef {
 export class GitnocularsService {
 	private readonly store: RepoStore;
 	private readonly platform: NodeJS.Platform;
+	private readonly locks = new Map<RepoId, Promise<unknown>>();
 	private runner: GitRunner | null;
+	private notifier: FetchNotifier | null = null;
 
 	constructor(deps: ServiceDeps) {
 		this.store = deps.store;
 		this.platform = deps.platform ?? process.platform;
 		this.runner = deps.gitPath ? createGitRunner(deps.gitPath) : null;
+	}
+
+	setFetchNotifier(notifier: FetchNotifier | null): void {
+		this.notifier = notifier;
+	}
+
+	private withRepoLock<T>(id: RepoId, task: () => Promise<T>): Promise<T> {
+		const previous = this.locks.get(id) ?? Promise.resolve();
+		const run = previous.then(task, task);
+		this.locks.set(id, run);
+		return run;
 	}
 
 	private gitMissing(): Result<never> {
@@ -182,15 +205,39 @@ export class GitnocularsService {
 	}
 
 	async fetchRepo(id: RepoId): Promise<Result<void>> {
+		return this.withRepoLock(id, async () => {
+			const result = await this.runFetch(id);
+			this.notifier?.done({ id, ok: result.ok });
+			return result;
+		});
+	}
+
+	private async runFetch(id: RepoId): Promise<Result<void>> {
 		const resolved = await this.resolveRepo(id);
 		if (!resolved.ok) return resolved;
 		const { repo, runner } = resolved.value;
 
-		const output = await runner.run(["fetch", "--prune"], {
-			cwd: repo.path,
-			timeoutMs: FETCH_TIMEOUT_MS,
-			readOnly: false,
-		});
+		const notifier = this.notifier;
+		let lastEmittedAt = 0;
+		const onLine = (line: string) => {
+			if (!notifier) return;
+			const parsed = parseProgressLine(line);
+			if (!parsed) return;
+			const now = Date.now();
+			if (now - lastEmittedAt < FETCH_PROGRESS_INTERVAL_MS) return;
+			lastEmittedAt = now;
+			notifier.progress({ id, phase: parsed.phase, percent: parsed.percent });
+		};
+
+		const output = await runner.runStreaming(
+			["fetch", "--prune", "--progress"],
+			{
+				cwd: repo.path,
+				timeoutMs: FETCH_TIMEOUT_MS,
+				readOnly: false,
+			},
+			onLine,
+		);
 		if (output.timedOut) {
 			return fail("timeout", `Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`);
 		}
@@ -431,6 +478,29 @@ export class GitnocularsService {
 				truncated: output.truncated,
 			},
 		};
+	}
+
+	async getUntrackedDiff(id: RepoId, path: string): Promise<Result<DiffResult>> {
+		if (typeof path !== "string" || path.length === 0) {
+			return fail("invalid_path", "Choose an untracked file from the changed files list.");
+		}
+
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo } = resolved.value;
+
+		const status = await this.getStatus(id);
+		if (!status.ok) return status;
+
+		const entry = findUntrackedEntry(status.value.files, path);
+		if (entry === null) {
+			return fail(
+				"invalid_path",
+				`"${path}" is not an untracked file in ${repo.path}. Refresh the repository and try again.`,
+			);
+		}
+
+		return untrackedDiff(repo.path, entry.path);
 	}
 }
 

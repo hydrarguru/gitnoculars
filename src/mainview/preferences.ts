@@ -12,6 +12,7 @@ export interface PreferenceStorage {
 const VIEW_KEY = "gitnoculars.view";
 const SORT_KEY = "gitnoculars.sort";
 const LAST_REPO_KEY = "gitnoculars.lastRepo";
+const AUTO_FETCH_KEY = "gitnoculars.autoFetch";
 
 export function parseViewMode(value: string | null): ViewMode {
 	return value === "grid" ? "grid" : "list";
@@ -23,6 +24,10 @@ export function parseSortMode(value: string | null): SortMode {
 
 export function parseLastRepoId(value: string | null): RepoId | null {
 	return value === null || value === "" ? null : value;
+}
+
+export function parseAutoFetch(value: string | null): boolean {
+	return value === "on";
 }
 
 function defaultStorage(): PreferenceStorage | null {
@@ -85,6 +90,17 @@ export function writeSortMode(
 
 export function readLastRepoId(store: PreferenceStorage | null = defaultStorage()): RepoId | null {
 	return parseLastRepoId(readItem(store, LAST_REPO_KEY));
+}
+
+export function readAutoFetch(store: PreferenceStorage | null = defaultStorage()): boolean {
+	return parseAutoFetch(readItem(store, AUTO_FETCH_KEY));
+}
+
+export function writeAutoFetch(
+	enabled: boolean,
+	store: PreferenceStorage | null = defaultStorage(),
+): void {
+	writeItem(store, AUTO_FETCH_KEY, enabled ? "on" : "off");
 }
 
 export function writeLastRepoId(

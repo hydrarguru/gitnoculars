@@ -126,6 +126,17 @@ export interface FetchAllResult {
 	error?: AppFailure;
 }
 
+export interface FetchProgress {
+	id: RepoId;
+	phase: string;
+	percent: number | null;
+}
+
+export interface FetchDone {
+	id: RepoId;
+	ok: boolean;
+}
+
 export interface SwitchResult {
 	branch: string;
 }
@@ -172,6 +183,10 @@ export interface AppRPC {
 				params: { id: RepoId; mode: DiffMode };
 				response: Result<DiffResult>;
 			};
+			getUntrackedDiff: {
+				params: { id: RepoId; path: string };
+				response: Result<DiffResult>;
+			};
 		};
 		messages: {};
 	}>;
@@ -179,6 +194,8 @@ export interface AppRPC {
 		requests: {};
 		messages: {
 			menuAction: { action: MenuAction };
+			fetchProgress: FetchProgress;
+			fetchDone: FetchDone;
 		};
 	}>;
 }

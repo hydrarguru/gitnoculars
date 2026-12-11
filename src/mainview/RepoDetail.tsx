@@ -60,12 +60,16 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [diffMode, setDiffMode] = useState<DiffMode>("working");
 	const [diffs, setDiffs] = useState<Partial<Record<DiffMode, DiffState>>>({});
+	const [untrackedDiff, setUntrackedDiff] = useState<{ path: string; state: DiffState } | null>(
+		null,
+	);
 	const [favourite, setFavourite] = useState(repo.favourite);
 
 	const statusToken = useRef(0);
 	const branchToken = useRef(0);
 	const commitToken = useRef(0);
 	const diffTokens = useRef(new Map<DiffMode, number>());
+	const untrackedToken = useRef(0);
 
 	const refreshStatus = useCallback(async () => {
 		const token = statusToken.current + 1;
@@ -155,9 +159,30 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 		[repo.id],
 	);
 
+	const loadUntrackedDiff = useCallback(
+		async (path: string) => {
+			const token = untrackedToken.current + 1;
+			untrackedToken.current = token;
+			setUntrackedDiff({ path, state: { loading: true } });
+
+			const result = await api.getUntrackedDiff(repo.id, path);
+			if (untrackedToken.current !== token) return;
+
+			setUntrackedDiff({
+				path,
+				state: result.ok
+					? { loading: false, result: result.value }
+					: { loading: false, error: result.error.message },
+			});
+		},
+		[repo.id],
+	);
+
 	const resetDiffs = useCallback(() => {
 		diffTokens.current.clear();
+		untrackedToken.current += 1;
 		setDiffs({});
+		setUntrackedDiff(null);
 	}, []);
 
 	const reload = useCallback(async () => {
@@ -262,6 +287,8 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 	}
 
 	function selectDiffMode(mode: DiffMode) {
+		untrackedToken.current += 1;
+		setUntrackedDiff(null);
 		setDiffMode(mode);
 		if (diffs[mode] === undefined) void loadDiff(mode);
 	}
@@ -465,12 +492,30 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 											>
 												{fileStatusLetter(file)}
 											</span>
-											<span
-												className="min-w-0 font-outlier text-xs break-all text-ink-2"
-												title={filePathLabel(file)}
-											>
-												{filePathLabel(file)}
-											</span>
+											{file.kind === "untracked" ? (
+												<button
+													type="button"
+													aria-label={`View diff for ${filePathLabel(file)}`}
+													aria-pressed={untrackedDiff?.path === file.path}
+													title={filePathLabel(file)}
+													onClick={() => {
+														setDiffMode("working");
+														void loadUntrackedDiff(file.path);
+													}}
+													className={`min-w-0 rounded-input text-left font-outlier text-xs break-all underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent ${
+														untrackedDiff?.path === file.path ? "text-accent" : "text-ink-2"
+													}`}
+												>
+													{filePathLabel(file)}
+												</button>
+											) : (
+												<span
+													className="min-w-0 font-outlier text-xs break-all text-ink-2"
+													title={filePathLabel(file)}
+												>
+													{filePathLabel(file)}
+												</span>
+											)}
 										</li>
 									))}
 								</ul>
@@ -582,10 +627,7 @@ export function RepoDetail({ repo, onBack }: { repo: RepoRef; onBack: () => void
 						</div>
 
 						<div className="min-w-0 overflow-x-auto">
-							<DiffView
-								state={diffs[diffMode]}
-								untracked={diffMode === "working" ? (status?.changes.untracked ?? 0) : 0}
-							/>
+							<DiffView state={untrackedDiff !== null ? untrackedDiff.state : diffs[diffMode]} />
 						</div>
 					</section>
 				</div>

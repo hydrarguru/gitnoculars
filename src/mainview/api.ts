@@ -7,6 +7,8 @@ import type {
 	DiffMode,
 	DiffResult,
 	FetchAllResult,
+	FetchDone,
+	FetchProgress,
 	MenuAction,
 	OpenTarget,
 	RepoId,
@@ -17,25 +19,37 @@ import type {
 	UpdateCheck,
 } from "../shared/types";
 
-type MenuActionHandler = (action: MenuAction) => void;
-
-const menuActionHandlers = new Set<MenuActionHandler>();
-
-export function onMenuAction(handler: MenuActionHandler): () => void {
-	menuActionHandlers.add(handler);
-	return () => {
-		menuActionHandlers.delete(handler);
+function subscription<T>() {
+	const handlers = new Set<(value: T) => void>();
+	return {
+		add(handler: (value: T) => void): () => void {
+			handlers.add(handler);
+			return () => {
+				handlers.delete(handler);
+			};
+		},
+		emit(value: T): void {
+			for (const handler of handlers) handler(value);
+		},
 	};
 }
+
+const menuActions = subscription<MenuAction>();
+const fetchProgress = subscription<FetchProgress>();
+const fetchDone = subscription<FetchDone>();
+
+export const onMenuAction = menuActions.add;
+export const onFetchProgress = fetchProgress.add;
+export const onFetchDone = fetchDone.add;
 
 const rpc = Electroview.defineRPC<AppRPC>({
 	maxRequestTime: 10 * 60 * 1000,
 	handlers: {
 		requests: {},
 		messages: {
-			menuAction: ({ action }) => {
-				for (const handler of menuActionHandlers) handler(action);
-			},
+			menuAction: ({ action }) => menuActions.emit(action),
+			fetchProgress: (progress) => fetchProgress.emit(progress),
+			fetchDone: (done) => fetchDone.emit(done),
 		},
 	},
 });
@@ -68,4 +82,6 @@ export const api = {
 		rpc.requestProxy.switchBranch({ id, branch }),
 	getDiff: (id: RepoId, mode: DiffMode): Promise<Result<DiffResult>> =>
 		rpc.requestProxy.getDiff({ id, mode }),
+	getUntrackedDiff: (id: RepoId, path: string): Promise<Result<DiffResult>> =>
+		rpc.requestProxy.getUntrackedDiff({ id, path }),
 };
