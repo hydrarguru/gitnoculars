@@ -40,9 +40,10 @@ Gitnoculars may add to or sync a repository, never discard or overwrite work:
 - Initialise and update submodules, refusing when a submodule has local changes.
 
 Guardrails: no force flags, no `--amend`, no `--no-verify`; file paths must come
-from a fresh status; every write serializes per repository and is logged to
-`operations.log` next to `repos.json` in the app data directory (operation,
-arguments, and outcome, never file contents). Pull, stash, and submodule updates
+from a fresh status; every write, including fetch and branch switches,
+serializes per repository and is logged to `operations.log` next to
+`repos.json` in the app data directory (operation, arguments, and outcome, never
+file contents). Pull, stash, and submodule updates
 ask for confirmation before they run.
 
 Merge, rebase, reset, clean, discard, conflict resolution, and applying or
