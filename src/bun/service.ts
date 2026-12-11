@@ -1,46 +1,139 @@
 import { stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { trackedChangeCount } from "../shared/changes";
 import { mapWithConcurrency } from "../shared/concurrency";
 import { fail, normalizeTopLevel, repoName } from "../shared/paths";
 import type {
 	AppFailure,
 	BranchEntry,
-	CommitLog,
+	CommitGraphPage,
+	CommitResult,
 	DiffMode,
+	DiffPatch,
 	DiffResult,
 	FetchAllResult,
+	FetchDone,
 	FetchOutcome,
+	FetchProgress,
 	RepoId,
 	RepoRef,
 	RepoStatus,
 	Result,
+	StashResult,
+	SubmoduleEntry,
+	SubmoduleFlags,
 	SwitchResult,
 } from "../shared/types";
-import { COMMIT_PAGE_SIZE, commitLogArgs, parseLog } from "./commits";
+import { GRAPH_PAGE_SIZE, commitGraphArgs, parseGraphLog } from "./commits";
+import { AuditLog } from "./audit";
+import {
+	WRITE_TIMEOUTS,
+	commitArgs,
+	fetchArgs,
+	pullArgs,
+	pushArgs,
+	stageArgs,
+	stashPushArgs,
+	submoduleUpdateArgs,
+	switchArgs,
+	unstageArgs,
+	type WriteOperation,
+} from "./commands";
 import { commitWebUrl, remoteWebUrl } from "./remote";
 import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
+import { parseProgressLine } from "./fetchProgress";
 import {
-	FETCH_TIMEOUT_MS,
 	MAX_DIFF_BYTES,
 	READ_TIMEOUT_MS,
 	createGitRunner,
 	firstLine,
+	type GitRunOutput,
 	type GitRunner,
 } from "./git";
-import { localNameFor, parseForEachRef, selectBranches, switchArgs } from "./branches";
+import { localNameFor, parseForEachRef, selectBranches } from "./branches";
 import { fetchHeadMtimeMs, parseStatus } from "./status";
+import { parseSubmoduleStatus, submoduleStatusArgs } from "./submodules";
 import type { RepoStore, StoredRepo } from "./store";
+import { findUntrackedEntry, untrackedDiff } from "./untracked";
 
 export interface ServiceDeps {
 	gitPath: string | null;
 	store: RepoStore;
+	auditFile?: string;
 	platform?: NodeJS.Platform;
+}
+
+export interface FetchNotifier {
+	progress(progress: FetchProgress): void;
+	done(done: FetchDone): void;
 }
 
 const GIT_MISSING =
 	"Git was not found on this system. Install Git, make sure it is on PATH, then restart Gitnoculars.";
 const FETCH_CONCURRENCY = 3;
+const FETCH_PROGRESS_INTERVAL_MS = 100;
+const MAX_FAILURE_MESSAGE_CHARS = 1000;
+const MAX_COMMIT_MESSAGE_CHARS = 5000;
+const CREDENTIAL_FAILURE =
+	/could not read Username|Authentication failed|terminal prompts disabled|Permission denied \(publickey\)|Host key verification failed/i;
+
+function gitFailureMessage(stdout: string, stderr: string): string {
+	const combined = `${stdout}\n${stderr}`.trim();
+	return combined.length === 0
+		? "git exited with an error."
+		: combined.slice(0, MAX_FAILURE_MESSAGE_CHARS);
+}
+
+function writeFailure(
+	stdout: string,
+	stderr: string,
+	path: string,
+	code: AppFailure["code"],
+	credentials = false,
+): AppFailure {
+	const specific = classifyGitFailure(stderr, path, code);
+	if (specific.code !== code) return specific;
+	if (credentials && CREDENTIAL_FAILURE.test(stderr)) {
+		const line = firstLine(stderr);
+		const hint = line.length > 0 ? ` Git said: ${line}` : "";
+		return {
+			code,
+			message: `Git could not authenticate. Set up a credential helper or SSH key in a terminal.${hint}`,
+		};
+	}
+	return { code, message: gitFailureMessage(stdout, stderr) };
+}
+
+function writePathFailure(path: string): Result<never> | null {
+	if (typeof path !== "string" || path.trim().length === 0) {
+		return fail("invalid_path", "Choose a file from the changed files list.");
+	}
+	if (path.includes("\0")) {
+		return fail("invalid_path", "That is not a valid file path.");
+	}
+	return null;
+}
+
+function conflictFailure(path: string): Result<never> {
+	return fail(
+		"dirty_tree",
+		`${path} has unresolved conflicts. Resolve them in your terminal first.`,
+	);
+}
+
+function commitMessageFailure(message: string): Result<never> | null {
+	if (typeof message !== "string" || message.trim().length === 0) {
+		return fail("commit_failed", "Write a commit message first.");
+	}
+	const trimmed = message.trim();
+	if (trimmed.includes("\0") || trimmed.length > MAX_COMMIT_MESSAGE_CHARS) {
+		return fail(
+			"commit_failed",
+			`The commit message is not valid. Keep it under ${MAX_COMMIT_MESSAGE_CHARS} characters and remove control characters.`,
+		);
+	}
+	return null;
+}
 
 function toRepoRef(repo: StoredRepo, platform: NodeJS.Platform): RepoRef {
 	return {
@@ -54,12 +147,68 @@ function toRepoRef(repo: StoredRepo, platform: NodeJS.Platform): RepoRef {
 export class GitnocularsService {
 	private readonly store: RepoStore;
 	private readonly platform: NodeJS.Platform;
+	private readonly audit: AuditLog | null;
+	private readonly locks = new Map<RepoId, Promise<unknown>>();
 	private runner: GitRunner | null;
+	private notifier: FetchNotifier | null = null;
 
 	constructor(deps: ServiceDeps) {
 		this.store = deps.store;
 		this.platform = deps.platform ?? process.platform;
+		this.audit = deps.auditFile ? new AuditLog(deps.auditFile) : null;
 		this.runner = deps.gitPath ? createGitRunner(deps.gitPath) : null;
+	}
+
+	setFetchNotifier(notifier: FetchNotifier | null): void {
+		this.notifier = notifier;
+	}
+
+	private withRepoLock<T>(id: RepoId, task: () => Promise<T>): Promise<T> {
+		const previous = this.locks.get(id) ?? Promise.resolve();
+		const run = previous.then(task, task);
+		this.locks.set(id, run);
+		return run;
+	}
+
+	private withWrite<T>(
+		id: RepoId,
+		task: (repo: StoredRepo, runner: GitRunner) => Promise<Result<T>>,
+	): Promise<Result<T>> {
+		return this.withRepoLock(id, async () => {
+			const resolved = await this.resolveRepo(id);
+			if (!resolved.ok) return resolved;
+			return task(resolved.value.repo, resolved.value.runner);
+		});
+	}
+
+	private async recordWrite(
+		repo: StoredRepo,
+		operation: WriteOperation,
+		args: string[],
+		ok: boolean,
+	): Promise<void> {
+		await this.audit?.record({
+			at: new Date().toISOString(),
+			repo: repo.path,
+			operation,
+			args,
+			ok,
+		});
+	}
+
+	private async runWrite(
+		repo: StoredRepo,
+		runner: GitRunner,
+		operation: WriteOperation,
+		args: string[],
+		onStderrLine?: (line: string) => void,
+	): Promise<GitRunOutput> {
+		const options = { cwd: repo.path, timeoutMs: WRITE_TIMEOUTS[operation], readOnly: false };
+		const output = onStderrLine
+			? await runner.runStreaming(args, options, onStderrLine)
+			: await runner.run(args, options);
+		await this.recordWrite(repo, operation, args, output.exitCode === 0 && !output.timedOut);
+		return output;
 	}
 
 	private gitMissing(): Result<never> {
@@ -181,18 +330,82 @@ export class GitnocularsService {
 		return { ok: true, value: { ...parseStatus(output.stdout), lastFetch } };
 	}
 
-	async fetchRepo(id: RepoId): Promise<Result<void>> {
+	async getSubmodules(id: RepoId): Promise<Result<SubmoduleEntry[]>> {
 		const resolved = await this.resolveRepo(id);
 		if (!resolved.ok) return resolved;
 		const { repo, runner } = resolved.value;
 
-		const output = await runner.run(["fetch", "--prune"], {
+		const output = await runner.run(submoduleStatusArgs(), {
 			cwd: repo.path,
-			timeoutMs: FETCH_TIMEOUT_MS,
-			readOnly: false,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
 		});
 		if (output.timedOut) {
-			return fail("timeout", `Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`);
+			return fail(
+				"timeout",
+				`git submodule status timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
+		}
+
+		const status = await this.getStatus(id);
+		if (!status.ok) return status;
+
+		const flagsByPath = new Map<string, SubmoduleFlags>();
+		for (const file of status.value.files) {
+			if (file.submodule) flagsByPath.set(file.path, file.submodule);
+		}
+
+		const entries: SubmoduleEntry[] = parseSubmoduleStatus(output.stdout).map((entry) => {
+			const flags = flagsByPath.get(entry.path);
+			return {
+				path: entry.path,
+				absolutePath: resolve(repo.path, entry.path),
+				commit: entry.commit,
+				initialized: entry.initialized,
+				outOfSync: entry.outOfSync || flags?.commitChanged === true,
+				modified: flags?.modified === true,
+				untracked: flags?.untracked === true,
+			};
+		});
+		entries.sort((left, right) => left.path.localeCompare(right.path));
+
+		return { ok: true, value: entries };
+	}
+
+	async fetchRepo(id: RepoId): Promise<Result<void>> {
+		return this.withRepoLock(id, async () => {
+			const result = await this.runFetch(id);
+			this.notifier?.done({ id, ok: result.ok });
+			return result;
+		});
+	}
+
+	private async runFetch(id: RepoId): Promise<Result<void>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const notifier = this.notifier;
+		let lastEmittedAt = 0;
+		const onLine = (line: string) => {
+			if (!notifier) return;
+			const parsed = parseProgressLine(line);
+			if (!parsed) return;
+			const now = Date.now();
+			if (now - lastEmittedAt < FETCH_PROGRESS_INTERVAL_MS) return;
+			lastEmittedAt = now;
+			notifier.progress({ id, phase: parsed.phase, percent: parsed.percent });
+		};
+
+		const output = await this.runWrite(repo, runner, "fetch", fetchArgs(), onLine);
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`Fetching ${repo.path} timed out after ${WRITE_TIMEOUTS.fetch / 1000} s.`,
+			);
 		}
 		if (output.exitCode !== 0) {
 			const specific = classifyGitFailure(output.stderr, repo.path, "fetch_failed");
@@ -264,7 +477,7 @@ export class GitnocularsService {
 		return url.length > 0 ? url : null;
 	}
 
-	async listCommits(id: RepoId, offset = 0): Promise<Result<CommitLog>> {
+	async getCommitGraph(id: RepoId, offset = 0, all = true): Promise<Result<CommitGraphPage>> {
 		const resolved = await this.resolveRepo(id);
 		if (!resolved.ok) return resolved;
 		const { repo, runner } = resolved.value;
@@ -282,7 +495,7 @@ export class GitnocularsService {
 		}
 
 		const skip = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
-		const output = await runner.run(commitLogArgs(skip), {
+		const output = await runner.run(commitGraphArgs(skip, all), {
 			cwd: repo.path,
 			timeoutMs: READ_TIMEOUT_MS,
 			readOnly: true,
@@ -297,13 +510,49 @@ export class GitnocularsService {
 			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
 		}
 
-		const commits = parseLog(output.stdout);
-		const hasMore = commits.length > COMMIT_PAGE_SIZE;
+		const commits = parseGraphLog(output.stdout);
+		const hasMore = commits.length > GRAPH_PAGE_SIZE;
 		return {
 			ok: true,
 			value: {
-				commits: hasMore ? commits.slice(0, COMMIT_PAGE_SIZE) : commits,
+				commits: hasMore ? commits.slice(0, GRAPH_PAGE_SIZE) : commits,
 				hasMore,
+			},
+		};
+	}
+
+	async getCommitDiff(id: RepoId, hash: string): Promise<Result<DiffPatch>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		if (!/^[0-9a-f]{7,64}$/i.test(hash)) {
+			return fail("invalid_commit", `"${hash}" is not a commit hash.`);
+		}
+
+		const { repo, runner } = resolved.value;
+		const output = await runner.run(
+			["show", "--no-color", "--no-ext-diff", "--format=", hash, "--"],
+			{
+				cwd: repo.path,
+				timeoutMs: READ_TIMEOUT_MS,
+				readOnly: true,
+				maxStdout: MAX_DIFF_BYTES,
+			},
+		);
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`git show timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0 && !output.truncated) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "diff_failed") };
+		}
+
+		return {
+			ok: true,
+			value: {
+				patch: output.truncated ? trimToLastLine(output.stdout) : output.stdout,
+				truncated: output.truncated,
 			},
 		};
 	}
@@ -336,57 +585,51 @@ export class GitnocularsService {
 	}
 
 	async switchBranch(id: RepoId, branch: string): Promise<Result<SwitchResult>> {
-		const resolved = await this.resolveRepo(id);
-		if (!resolved.ok) return resolved;
-		const { repo, runner } = resolved.value;
+		return this.withWrite(id, async (repo, runner) => {
+			const listed = await this.listBranches(id);
+			if (!listed.ok) return listed;
 
-		const listed = await this.listBranches(id);
-		if (!listed.ok) return listed;
+			const target = listed.value.find((entry) => entry.name === branch);
+			if (!target) {
+				return fail(
+					"unknown_branch",
+					`"${branch}" is not a branch of this repository. Refresh the branch list and try again.`,
+				);
+			}
 
-		const target = listed.value.find((entry) => entry.name === branch);
-		if (!target) {
-			return fail(
-				"unknown_branch",
-				`"${branch}" is not a branch of this repository. Refresh the branch list and try again.`,
-			);
-		}
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			const trackedChanges = trackedChangeCount(status.value.changes);
+			if (trackedChanges > 0) {
+				return fail(
+					"dirty_tree",
+					`Cannot switch branches: ${trackedChanges} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
+				);
+			}
 
-		const status = await this.getStatus(id);
-		if (!status.ok) return status;
-		const trackedChanges = trackedChangeCount(status.value.changes);
-		if (trackedChanges > 0) {
-			return fail(
-				"dirty_tree",
-				`Cannot switch branches: ${trackedChanges} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
-			);
-		}
+			const output = await this.runWrite(repo, runner, "switch", switchArgs(target));
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Switching branches timed out after ${WRITE_TIMEOUTS.switch / 1000} s for ${repo.path}.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				const specific = classifyGitFailure(output.stderr, repo.path, "switch_failed");
+				return {
+					ok: false,
+					error:
+						specific.code === "switch_failed"
+							? {
+									code: "switch_failed",
+									message: `Git could not switch branches: ${firstLine(output.stderr) || "unknown error"}`,
+								}
+							: specific,
+				};
+			}
 
-		const output = await runner.run(switchArgs(target), {
-			cwd: repo.path,
-			timeoutMs: READ_TIMEOUT_MS,
-			readOnly: false,
+			return { ok: true, value: { branch: localNameFor(target) } };
 		});
-		if (output.timedOut) {
-			return fail(
-				"timeout",
-				`Switching branches timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
-			);
-		}
-		if (output.exitCode !== 0) {
-			const specific = classifyGitFailure(output.stderr, repo.path, "switch_failed");
-			return {
-				ok: false,
-				error:
-					specific.code === "switch_failed"
-						? {
-								code: "switch_failed",
-								message: `Git could not switch branches: ${firstLine(output.stderr) || "unknown error"}`,
-							}
-						: specific,
-			};
-		}
-
-		return { ok: true, value: { branch: localNameFor(target) } };
 	}
 
 	async getDiff(id: RepoId, mode: DiffMode): Promise<Result<DiffResult>> {
@@ -431,6 +674,292 @@ export class GitnocularsService {
 				truncated: output.truncated,
 			},
 		};
+	}
+
+	async stageFile(id: RepoId, path: string): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const invalidPath = writePathFailure(path);
+			if (invalidPath) return invalidPath;
+
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			const entry = status.value.files.find((file) => file.path === path);
+			if (!entry) {
+				return fail(
+					"invalid_path",
+					`"${path}" is not a changed file in ${repo.path}. Refresh the repository and try again.`,
+				);
+			}
+			if (entry.kind === "conflicted") return conflictFailure(entry.path);
+
+			const args = stageArgs(entry.path);
+			const output = await this.runWrite(repo, runner, "stage", args);
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Staging ${entry.path} timed out after ${WRITE_TIMEOUTS.stage / 1000} s.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "stage_failed"),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async unstageFile(id: RepoId, path: string): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const invalidPath = writePathFailure(path);
+			if (invalidPath) return invalidPath;
+
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			const entry = status.value.files.find((file) => file.path === path);
+			if (!entry) {
+				return fail(
+					"invalid_path",
+					`"${path}" is not a changed file in ${repo.path}. Refresh the repository and try again.`,
+				);
+			}
+			if (entry.kind === "conflicted") return conflictFailure(entry.path);
+			if (entry.kind === "untracked") {
+				return fail("invalid_path", "Untracked files have nothing to unstage.");
+			}
+			if (entry.indexStatus === ".") {
+				return fail("stage_failed", "That file has nothing staged.");
+			}
+
+			const args = unstageArgs(entry.path);
+			const output = await this.runWrite(repo, runner, "unstage", args);
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Unstaging ${entry.path} timed out after ${WRITE_TIMEOUTS.unstage / 1000} s.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "stage_failed"),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async commitStaged(id: RepoId, message: string): Promise<Result<CommitResult>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const invalidMessage = commitMessageFailure(message);
+			if (invalidMessage) return invalidMessage;
+
+			const readOptions = { cwd: repo.path, timeoutMs: READ_TIMEOUT_MS, readOnly: true };
+			const name = await runner.run(["config", "--get", "user.name"], readOptions);
+			const email = await runner.run(["config", "--get", "user.email"], readOptions);
+			const hasName = !name.timedOut && name.exitCode === 0 && name.stdout.trim().length > 0;
+			const hasEmail = !email.timedOut && email.exitCode === 0 && email.stdout.trim().length > 0;
+			if (!hasName || !hasEmail) {
+				return fail(
+					"missing_identity",
+					'Git needs your name and email before it can commit. Set them in a terminal:\n  git config --global user.name "Your Name"\n  git config --global user.email "you@example.com"',
+				);
+			}
+
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			if (status.value.changes.staged === 0) {
+				return fail("nothing_staged", "Nothing is staged to commit. Stage a file first.");
+			}
+
+			const args = commitArgs(message.trim());
+			const output = await this.runWrite(repo, runner, "commit", args);
+			if (output.timedOut) {
+				return fail("timeout", `Committing timed out after ${WRITE_TIMEOUTS.commit / 1000} s.`);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "commit_failed"),
+				};
+			}
+
+			const head = await runner.run(["rev-parse", "HEAD"], readOptions);
+			const hash = firstLine(head.stdout);
+			if (head.timedOut || head.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(hash)) {
+				return fail("commit_failed", "The commit was created, but Git did not return its hash.");
+			}
+			return { ok: true, value: { hash, shortHash: hash.slice(0, 7) } };
+		});
+	}
+
+	async pullRepo(id: RepoId): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			if (status.value.detached) {
+				return fail(
+					"pull_failed",
+					"Cannot pull: HEAD is detached. Check out a branch in your terminal first.",
+				);
+			}
+			const upstream = status.value.upstream;
+			if (upstream === null) {
+				return fail("no_upstream", "This branch has no upstream to pull from.");
+			}
+			const tracked = trackedChangeCount(status.value.changes);
+			if (tracked > 0) {
+				return fail(
+					"dirty_tree",
+					`Cannot pull: ${tracked} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
+				);
+			}
+
+			const args = pullArgs();
+			const output = await this.runWrite(repo, runner, "pull", args);
+			if (output.timedOut) {
+				return fail("timeout", `Pulling timed out after ${WRITE_TIMEOUTS.pull / 1000} s.`);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "pull_failed", true),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async pushRepo(id: RepoId): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			if (status.value.detached) {
+				return fail(
+					"push_failed",
+					"Cannot push: HEAD is detached. Check out a branch in your terminal first.",
+				);
+			}
+			const upstream = status.value.upstream;
+			if (upstream === null) {
+				return fail("no_upstream", "This branch has no upstream to push to.");
+			}
+			const behind = status.value.behind ?? 0;
+			if (behind > 0) {
+				return fail(
+					"behind_upstream",
+					`Pull first: your branch is ${behind} commit(s) behind ${upstream}.`,
+				);
+			}
+
+			const args = pushArgs();
+			const output = await this.runWrite(repo, runner, "push", args);
+			if (output.timedOut) {
+				return fail("timeout", `Pushing timed out after ${WRITE_TIMEOUTS.push / 1000} s.`);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "push_failed", true),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async stashPush(id: RepoId, message: string): Promise<Result<StashResult>> {
+		return this.withWrite(id, async (repo, runner) => {
+			if (typeof message !== "string" || message.includes("\0")) {
+				return fail("stash_failed", "The stash message is not valid.");
+			}
+
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			if (trackedChangeCount(status.value.changes) === 0) {
+				return fail(
+					"nothing_to_stash",
+					"No tracked changes to stash. Untracked files are left alone.",
+				);
+			}
+
+			const args = stashPushArgs(message);
+			const output = await this.runWrite(repo, runner, "stash", args);
+			if (output.timedOut) {
+				return fail("timeout", `Stashing timed out after ${WRITE_TIMEOUTS.stash / 1000} s.`);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "stash_failed"),
+				};
+			}
+			return {
+				ok: true,
+				value: { message: firstLine(output.stdout) || "Changes stashed." },
+			};
+		});
+	}
+
+	async updateSubmodules(id: RepoId): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const submodules = await this.getSubmodules(id);
+			if (!submodules.ok) return submodules;
+			const entries = submodules.value;
+			if (entries.length === 0) {
+				return fail("submodule_failed", "This repository has no submodules.");
+			}
+
+			const dirty = entries.find((entry) => entry.modified || entry.untracked);
+			if (dirty) {
+				return fail(
+					"dirty_tree",
+					`Cannot update submodules: ${dirty.path} has uncommitted changes. Commit or stash changes inside ${dirty.path} first.`,
+				);
+			}
+			if (!entries.some((entry) => !entry.initialized || entry.outOfSync)) {
+				return { ok: true, value: undefined };
+			}
+
+			const args = submoduleUpdateArgs();
+			const output = await this.runWrite(repo, runner, "update-submodules", args);
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Updating submodules timed out after ${WRITE_TIMEOUTS["update-submodules"] / 1000} s.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "submodule_failed", true),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async getUntrackedDiff(id: RepoId, path: string): Promise<Result<DiffResult>> {
+		if (typeof path !== "string" || path.length === 0) {
+			return fail("invalid_path", "Choose an untracked file from the changed files list.");
+		}
+
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo } = resolved.value;
+
+		const status = await this.getStatus(id);
+		if (!status.ok) return status;
+
+		const entry = findUntrackedEntry(status.value.files, path);
+		if (entry === null) {
+			return fail(
+				"invalid_path",
+				`"${path}" is not an untracked file in ${repo.path}. Refresh the repository and try again.`,
+			);
+		}
+
+		return untrackedDiff(repo.path, entry.path);
 	}
 }
 

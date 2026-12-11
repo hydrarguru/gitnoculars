@@ -38,6 +38,15 @@ function isStoreFile(value: unknown): value is StoreFile {
 	);
 }
 
+function newerSchemaVersion(value: unknown): number | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const version = (value as Record<string, unknown>).schemaVersion;
+	if (typeof version !== "number" || !Number.isInteger(version) || version <= SCHEMA_VERSION) {
+		return undefined;
+	}
+	return version;
+}
+
 function storeFailure(message: string): Result<never> {
 	return fail("store_failed", message);
 }
@@ -67,6 +76,13 @@ export class RepoStore {
 		} catch {
 			return storeFailure(
 				`The repository list at ${this.filePath} is not valid JSON. Fix or remove it, then restart Gitnoculars.`,
+			);
+		}
+
+		const newerVersion = newerSchemaVersion(parsed);
+		if (newerVersion !== undefined) {
+			return storeFailure(
+				`The repository list at ${this.filePath} was saved by a newer Gitnoculars (schema version ${newerVersion}; this build supports ${SCHEMA_VERSION}). Update Gitnoculars to use it, or move the file aside to start a fresh list.`,
 			);
 		}
 

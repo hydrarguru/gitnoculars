@@ -61,12 +61,6 @@ export function selectBranches(rows: RawRefRow[]): BranchEntry[] {
 	return branches;
 }
 
-export function switchArgs(branch: BranchEntry): string[] {
-	return branch.kind === "remote"
-		? ["switch", "--track", branch.name]
-		: ["switch", "--", branch.name];
-}
-
 export function localNameFor(branch: BranchEntry): string {
 	if (branch.kind === "local") return branch.name;
 	const separator = branch.name.indexOf("/");

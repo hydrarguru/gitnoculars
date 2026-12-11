@@ -1,40 +1,48 @@
-import type { CommitEntry } from "../shared/types";
+import type { CommitNode } from "../shared/types";
 
-export const COMMIT_PAGE_SIZE = 50;
+export const GRAPH_PAGE_SIZE = 50;
 
-const LOG_FORMAT = "%H%x00%h%x00%an%x00%at%x00%s";
-const FIELD_COUNT = 5;
+const GRAPH_FORMAT = "%H%x00%h%x00%P%x00%an%x00%at%x00%D%x00%s";
+const FIELD_COUNT = 7;
 
-export function commitLogArgs(offset: number): string[] {
+export function commitGraphArgs(offset: number, all: boolean): string[] {
 	return [
 		"log",
-		`--max-count=${COMMIT_PAGE_SIZE + 1}`,
+		`--max-count=${GRAPH_PAGE_SIZE + 1}`,
 		`--skip=${offset}`,
+		"--topo-order",
 		"--no-color",
 		"-z",
-		`--format=${LOG_FORMAT}`,
-		"HEAD",
+		`--format=${GRAPH_FORMAT}`,
+		all ? "--all" : "HEAD",
 	];
 }
 
-export function parseLog(output: string): CommitEntry[] {
+export function parseGraphLog(output: string): CommitNode[] {
 	const fields = output.split("\0");
-	const commits: CommitEntry[] = [];
+	const commits: CommitNode[] = [];
 
 	for (let index = 0; index + FIELD_COUNT <= fields.length; index += FIELD_COUNT) {
 		const hash = fields[index];
 		const shortHash = fields[index + 1];
 		if (hash === undefined || shortHash === undefined || hash.length === 0) break;
 
-		const seconds = Number(fields[index + 3]);
+		const seconds = Number(fields[index + 4]);
 		commits.push({
 			hash,
 			shortHash,
-			subject: fields[index + 4] ?? "",
-			author: fields[index + 2] ?? "",
+			parents: splitList(fields[index + 2], " "),
+			author: fields[index + 3] ?? "",
 			committedAt: Number.isFinite(seconds) ? seconds * 1000 : 0,
+			refs: splitList(fields[index + 5], ", "),
+			subject: fields[index + 6] ?? "",
 		});
 	}
 
 	return commits;
+}
+
+function splitList(value: string | undefined, separator: string): string[] {
+	if (value === undefined || value.length === 0) return [];
+	return value.split(separator).filter((item) => item.length > 0);
 }

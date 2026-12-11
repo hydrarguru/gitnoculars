@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppFailure, OpenTarget, RepoId, RepoRef, RepoStatus } from "../shared/types";
-import { api } from "./api";
+import type {
+	AppFailure,
+	MenuAction,
+	OpenTarget,
+	RepoId,
+	RepoRef,
+	RepoStatus,
+} from "../shared/types";
+import { api, onFetchDone, onFetchProgress } from "./api";
 import {
 	aheadBehindLabel,
 	branchLabel,
@@ -13,6 +20,24 @@ import {
 } from "./format";
 import { mapWithConcurrency } from "../shared/concurrency";
 import { Icon } from "./Icon";
+import {
+	AUTO_FETCH_INTERVAL_MS,
+	POLL_INTERVAL_MS,
+	shouldAutoFetch,
+	shouldPoll,
+	shouldRunOnFocus,
+} from "./polling";
+import {
+	readAutoFetch,
+	readLastRepoId,
+	readSortMode,
+	readViewMode,
+	writeAutoFetch,
+	writeLastRepoId,
+	writeSortMode,
+	writeViewMode,
+	type ViewMode,
+} from "./preferences";
 import { RemoveButton } from "./RemoveButton";
 import { Badge, Spinner } from "./StatusBadge";
 import {
@@ -39,7 +64,11 @@ interface Row extends RepoSortRow {
 }
 
 const STATUS_CONCURRENCY = 3;
-const FOCUS_REFRESH_MIN_MS = 30_000;
+
+interface FetchProgressState {
+	phase: string;
+	percent: number | null;
+}
 
 function changeTone(status: RepoStatus): "success" | "warning" | "danger" {
 	if (status.changes.conflicted > 0) return "danger";
@@ -102,12 +131,14 @@ function RowActions({
 	repo,
 	loading,
 	fetching,
+	progress,
 	onFetch,
 	onRemove,
 }: {
 	repo: RepoRef;
 	loading: boolean;
 	fetching: boolean;
+	progress?: FetchProgressState;
 	onFetch: () => void;
 	onRemove: () => void;
 }) {
@@ -126,7 +157,23 @@ function RowActions({
 				}}
 			>
 				{fetching ? (
-					<Spinner label={`Fetching ${repo.name}`} />
+					progress?.percent != null ? (
+						<span
+							role="progressbar"
+							aria-label={`Fetching ${repo.name}: ${progress.phase}`}
+							aria-valuenow={progress.percent}
+							aria-valuemin={0}
+							aria-valuemax={100}
+							className="h-1.5 w-8 overflow-hidden rounded-full bg-rule-2"
+						>
+							<span
+								className="block h-full rounded-full bg-accent"
+								style={{ width: `${progress.percent}%` }}
+							/>
+						</span>
+					) : (
+						<Spinner label={progress === undefined ? `Fetching ${repo.name}` : progress.phase} />
+					)
 				) : (
 					<Icon name="download" className="size-3.5" />
 				)}
@@ -137,14 +184,13 @@ function RowActions({
 	);
 }
 
-type ViewMode = "list" | "grid";
-const VIEW_STORAGE_KEY = "gitnoculars.view";
-
-function loadViewMode(): ViewMode {
-	return localStorage.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "list";
+interface OverviewProps {
+	onOpenRepo: (repo: RepoRef) => void;
+	menuAction: MenuAction | null;
+	onMenuActionHandled: () => void;
 }
 
-export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }) {
+export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: OverviewProps) {
 	const [repos, setRepos] = useState<RepoRef[] | null>(null);
 	const [statuses, setStatuses] = useState<Record<RepoId, RowState>>({});
 	const [fetchErrors, setFetchErrors] = useState<Record<RepoId, AppFailure>>({});
@@ -152,15 +198,48 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 	const [initialLoading, setInitialLoading] = useState(true);
 	const [adding, setAdding] = useState(false);
 	const [fetchingAll, setFetchingAll] = useState(false);
-	const [sortMode, setSortMode] = useState<SortMode>("name");
-	const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
+	const [sortMode, setSortMode] = useState<SortMode>(readSortMode);
+	const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
 	const [listError, setListError] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [fetchSummary, setFetchSummary] = useState<string | null>(null);
+	const [fetchProgress, setFetchProgress] = useState<Record<RepoId, FetchProgressState>>({});
+	const [fetchAllFinished, setFetchAllFinished] = useState(0);
+	const [autoFetch, setAutoFetch] = useState(readAutoFetch);
 
 	const reposRef = useRef<RepoRef[] | null>(null);
 	const rowTokens = useRef(new Map<RepoId, number>());
 	const lastRefreshAt = useRef(0);
+	const restoredLastRepo = useRef(false);
+	const handledMenuAction = useRef<MenuAction | null>(null);
+	const pollInFlight = useRef(false);
+	const fetchAllInFlight = useRef(false);
+	const fetchAllDoneIds = useRef(new Set<RepoId>());
+	const lastAutoFetchAt = useRef(autoFetch ? Date.now() : 0);
+	const windowFocused = useRef(document.hasFocus());
+	const windowHidden = useRef(document.visibilityState === "hidden");
+
+	useEffect(() => {
+		const unsubscribeProgress = onFetchProgress(({ id, phase, percent }) => {
+			setFetchProgress((previous) => ({ ...previous, [id]: { phase, percent } }));
+		});
+		const unsubscribeDone = onFetchDone(({ id }) => {
+			setFetchProgress((previous) => {
+				if (previous[id] === undefined) return previous;
+				const next = { ...previous };
+				delete next[id];
+				return next;
+			});
+			if (fetchAllInFlight.current && !fetchAllDoneIds.current.has(id)) {
+				fetchAllDoneIds.current.add(id);
+				setFetchAllFinished(fetchAllDoneIds.current.size);
+			}
+		});
+		return () => {
+			unsubscribeProgress();
+			unsubscribeDone();
+		};
+	}, []);
 
 	const loadStatus = useCallback(async (repo: RepoRef) => {
 		const token = (rowTokens.current.get(repo.id) ?? 0) + 1;
@@ -211,24 +290,50 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		reposRef.current = listed.value;
 		setRepos(listed.value);
 		setInitialLoading(false);
+
+		if (!restoredLastRepo.current) {
+			restoredLastRepo.current = true;
+			const lastRepoId = readLastRepoId();
+			const lastRepo = listed.value.find((repo) => repo.id === lastRepoId);
+			if (lastRepo !== undefined) {
+				onOpenRepo(lastRepo);
+				return;
+			}
+			if (lastRepoId !== null) writeLastRepoId(null);
+		}
+
 		await refreshStatuses(listed.value);
-	}, [refreshStatuses]);
+	}, [onOpenRepo, refreshStatuses]);
 
 	useEffect(() => {
 		void refreshAll();
 	}, [refreshAll]);
 
-	useEffect(() => {
-		const onFocus = () => {
+	const pollStatuses = useCallback(
+		async (immediately: boolean) => {
 			const list = reposRef.current;
-			if (list === null || Date.now() - lastRefreshAt.current < FOCUS_REFRESH_MIN_MS) return;
-			void refreshStatuses(list);
-		};
-		window.addEventListener("focus", onFocus);
-		return () => window.removeEventListener("focus", onFocus);
-	}, [refreshStatuses]);
+			if (list === null || pollInFlight.current || fetchAllInFlight.current) return;
 
-	async function handleAddRepo() {
+			const state = {
+				focused: windowFocused.current,
+				hidden: windowHidden.current,
+				inFlight: false,
+				lastRunMs: lastRefreshAt.current,
+			};
+			if (!(immediately ? shouldRunOnFocus(state) : shouldPoll(state, Date.now()))) return;
+
+			pollInFlight.current = true;
+			lastRefreshAt.current = Date.now();
+			try {
+				await refreshStatuses(list);
+			} finally {
+				pollInFlight.current = false;
+			}
+		},
+		[refreshStatuses],
+	);
+
+	const handleAddRepo = useCallback(async () => {
 		setActionError(null);
 		setAdding(true);
 		try {
@@ -248,7 +353,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		} finally {
 			setAdding(false);
 		}
-	}
+	}, [refreshAll]);
 
 	async function handleRemoveRepo(id: RepoId) {
 		setActionError(null);
@@ -295,9 +400,13 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 		await loadStatus(repo);
 	}
 
-	async function handleFetchAll() {
+	const handleFetchAll = useCallback(async () => {
 		setActionError(null);
 		setFetchingAll(true);
+		fetchAllInFlight.current = true;
+		fetchAllDoneIds.current.clear();
+		setFetchProgress({});
+		setFetchAllFinished(0);
 		const list = reposRef.current ?? [];
 		setFetchingRows(Object.fromEntries(list.map((repo) => [repo.id, true])));
 		try {
@@ -316,10 +425,78 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 			if (result.error !== undefined) setActionError(result.error.message);
 			await refreshStatuses(reposRef.current ?? []);
 		} finally {
+			fetchAllInFlight.current = false;
+			fetchAllDoneIds.current.clear();
 			setFetchingAll(false);
 			setFetchingRows({});
+			setFetchProgress({});
+			setFetchAllFinished(0);
 		}
-	}
+	}, [refreshStatuses]);
+
+	const runPollTick = useCallback(
+		(immediately: boolean) => {
+			if (reposRef.current === null) return;
+
+			const nowMs = Date.now();
+			const blocked = pollInFlight.current || fetchAllInFlight.current;
+			const autoFetchState = {
+				focused: windowFocused.current,
+				hidden: windowHidden.current,
+				inFlight: blocked,
+				lastRunMs: lastAutoFetchAt.current,
+			};
+			if (autoFetch && shouldAutoFetch(autoFetchState, nowMs)) {
+				lastAutoFetchAt.current = nowMs;
+				void handleFetchAll();
+			}
+			void pollStatuses(immediately);
+		},
+		[autoFetch, handleFetchAll, pollStatuses],
+	);
+
+	useEffect(() => {
+		const onFocus = () => {
+			windowFocused.current = true;
+			runPollTick(true);
+		};
+		const onBlur = () => {
+			windowFocused.current = false;
+		};
+		const onVisibilityChange = () => {
+			windowHidden.current = document.visibilityState === "hidden";
+		};
+		const timer = window.setInterval(() => runPollTick(false), POLL_INTERVAL_MS);
+
+		window.addEventListener("focus", onFocus);
+		window.addEventListener("blur", onBlur);
+		document.addEventListener("visibilitychange", onVisibilityChange);
+
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("focus", onFocus);
+			window.removeEventListener("blur", onBlur);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+	}, [runPollTick]);
+
+	useEffect(() => {
+		if (menuAction === null) {
+			handledMenuAction.current = null;
+			return;
+		}
+		// StrictMode replays effects, so remember the action to never run it twice.
+		if (handledMenuAction.current === menuAction) return;
+		handledMenuAction.current = menuAction;
+
+		const handlers = {
+			"add-repo": handleAddRepo,
+			refresh: refreshAll,
+			"fetch-all": handleFetchAll,
+		};
+		void handlers[menuAction]();
+		onMenuActionHandled();
+	}, [menuAction, handleAddRepo, refreshAll, handleFetchAll, onMenuActionHandled]);
 
 	const rows: Row[] = (repos ?? []).map((repo) => {
 		const state = statuses[repo.id] ?? { loading: true };
@@ -338,7 +515,18 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 
 	function selectViewMode(mode: ViewMode) {
 		setViewMode(mode);
-		localStorage.setItem(VIEW_STORAGE_KEY, mode);
+		writeViewMode(mode);
+	}
+
+	function selectSortMode(mode: SortMode) {
+		setSortMode(mode);
+		writeSortMode(mode);
+	}
+
+	function selectAutoFetch(enabled: boolean) {
+		setAutoFetch(enabled);
+		writeAutoFetch(enabled);
+		lastAutoFetchAt.current = enabled ? Date.now() : 0;
 	}
 
 	return (
@@ -359,7 +547,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 							Sort
 							<select
 								value={sortMode}
-								onChange={(event) => setSortMode(event.target.value as SortMode)}
+								onChange={(event) => selectSortMode(event.target.value as SortMode)}
 								className={SELECT_FIELD}
 							>
 								<option value="name">Name</option>
@@ -389,6 +577,15 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 								</button>
 							))}
 						</div>
+						<label className="flex items-center gap-2 font-display text-sm text-muted">
+							<input
+								type="checkbox"
+								checked={autoFetch}
+								onChange={(event) => selectAutoFetch(event.target.checked)}
+								className="size-4 accent-accent"
+							/>
+							Auto-fetch ({AUTO_FETCH_INTERVAL_MS / 60_000} min)
+						</label>
 						<button
 							type="button"
 							className={SECONDARY_BUTTON}
@@ -398,6 +595,11 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 							<Icon name="refresh" />
 							Refresh
 						</button>
+						{fetchingAll && (
+							<span role="status" className="text-sm text-muted tabular-nums">
+								{fetchAllFinished} of {repos?.length ?? 0} fetched
+							</span>
+						)}
 						<button
 							type="button"
 							className={SECONDARY_BUTTON}
@@ -507,6 +709,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 									const status = state.status;
 									const errorMessage = fetchError?.message ?? state.error?.message;
 									const isFetching = fetchingRows[repo.id] === true;
+									const progress = fetchProgress[repo.id];
 
 									return (
 										<tr
@@ -593,6 +796,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 													repo={repo}
 													loading={state.loading}
 													fetching={isFetching}
+													progress={progress}
 													onFetch={() => void handleFetchRepo(repo)}
 													onRemove={() => void handleRemoveRepo(repo.id)}
 												/>
@@ -610,6 +814,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 						{sortedRows.map(({ repo, state, fetchError }) => {
 							const status = state.status;
 							const errorMessage = fetchError?.message ?? state.error?.message;
+							const progress = fetchProgress[repo.id];
 
 							return (
 								<li
@@ -690,6 +895,7 @@ export function Overview({ onOpenRepo }: { onOpenRepo: (repo: RepoRef) => void }
 											repo={repo}
 											loading={state.loading}
 											fetching={fetchingRows[repo.id] === true}
+											progress={progress}
 											onFetch={() => void handleFetchRepo(repo)}
 											onRemove={() => void handleRemoveRepo(repo.id)}
 										/>

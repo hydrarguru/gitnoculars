@@ -129,7 +129,16 @@ export function createAppRpc({ service, environment }: RpcContext) {
 				fetchRepo: ({ id }) => service.fetchRepo(id),
 				fetchAll: () => service.fetchAll(),
 				listBranches: ({ id }) => service.listBranches(id),
-				listCommits: ({ id, offset }) => service.listCommits(id, offset),
+				getSubmodules: ({ id }) => service.getSubmodules(id),
+				stageFile: ({ id, path }) => service.stageFile(id, path),
+				unstageFile: ({ id, path }) => service.unstageFile(id, path),
+				commitStaged: ({ id, message }) => service.commitStaged(id, message),
+				pullRepo: ({ id }) => service.pullRepo(id),
+				pushRepo: ({ id }) => service.pushRepo(id),
+				stashPush: ({ id, message }) => service.stashPush(id, message),
+				updateSubmodules: ({ id }) => service.updateSubmodules(id),
+				getCommitGraph: ({ id, offset, all }) => service.getCommitGraph(id, offset, all),
+				getCommitDiff: ({ id, hash }) => service.getCommitDiff(id, hash),
 				openCommit: async ({ id, hash }): Promise<Result<void>> =>
 					openExternalResult(await service.getCommitUrl(id, hash)),
 				openRemote: async ({ id }): Promise<Result<void>> =>

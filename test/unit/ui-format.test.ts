@@ -18,6 +18,7 @@ const CLEAN_CHANGES: ChangeSummary = {
 	modified: 0,
 	untracked: 0,
 	conflicted: 0,
+	submodules: 0,
 	total: 0,
 };
 
@@ -75,6 +76,7 @@ describe("change labels", () => {
 				modified: 2,
 				untracked: 0,
 				conflicted: 3,
+				submodules: 0,
 				total: 6,
 			}),
 		).toBe("1 staged · 2 modified · 3 conflicted");

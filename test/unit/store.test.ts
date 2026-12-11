@@ -138,6 +138,58 @@ describe("RepoStore", () => {
 		expect(readFileSync(storeFile, "utf8")).toBe("{not json");
 	});
 
+	test("refuses a list saved by a newer Gitnoculars and leaves it untouched", async () => {
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(join(root, "data"), { recursive: true });
+		const original = JSON.stringify({
+			schemaVersion: 2,
+			repos: [{ id: "new", path: "/work/new", addedAt: "2026-01-01T00:00:00.000Z" }],
+		});
+		writeFileSync(storeFile, original);
+
+		const store = new RepoStore(storeFile, "darwin");
+		const listed = await store.list();
+		expect(listed.ok).toBe(false);
+		if (listed.ok) return;
+		expect(listed.error.code).toBe("store_failed");
+		expect(listed.error.message).toContain("saved by a newer Gitnoculars");
+		expect(listed.error.message).toContain("Update Gitnoculars");
+		expect(listed.error.message).not.toContain("corrupt");
+		expect(listed.error.message).not.toContain("unexpected shape");
+
+		const added = await store.add("/work/one");
+		expect(added.ok).toBe(false);
+		expect(readFileSync(storeFile, "utf8")).toBe(original);
+	});
+
+	test("reports an unexpected shape for a broken v1 file", async () => {
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(join(root, "data"), { recursive: true });
+		writeFileSync(
+			storeFile,
+			JSON.stringify({ schemaVersion: 1, repos: [{ id: "one", path: "/work/one" }] }),
+		);
+
+		const listed = await new RepoStore(storeFile, "darwin").list();
+		expect(listed.ok).toBe(false);
+		if (listed.ok) return;
+		expect(listed.error.code).toBe("store_failed");
+		expect(listed.error.message).toContain("unexpected shape");
+		expect(listed.error.message).not.toContain("newer Gitnoculars");
+	});
+
+	test("treats a non-integer schema version as an unexpected shape", async () => {
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(join(root, "data"), { recursive: true });
+		writeFileSync(storeFile, JSON.stringify({ schemaVersion: "2", repos: [] }));
+
+		const listed = await new RepoStore(storeFile, "darwin").list();
+		expect(listed.ok).toBe(false);
+		if (listed.ok) return;
+		expect(listed.error.code).toBe("store_failed");
+		expect(listed.error.message).toContain("unexpected shape");
+	});
+
 	test("writes valid JSON with a schema version", async () => {
 		const store = new RepoStore(storeFile, "darwin");
 		await store.add("/work/one");

@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ChangedFile, ChangeKind, ChangeSummary } from "../shared/types";
+import type { ChangedFile, ChangeKind, ChangeSummary, SubmoduleFlags } from "../shared/types";
 
 export interface ParsedStatus {
 	head: string | null;
@@ -18,6 +18,7 @@ const EMPTY_SUMMARY: ChangeSummary = {
 	modified: 0,
 	untracked: 0,
 	conflicted: 0,
+	submodules: 0,
 	total: 0,
 };
 
@@ -37,6 +38,7 @@ function emptyStatus(): ParsedStatus {
 function summarize(files: ChangedFile[]): ChangeSummary {
 	const summary = { ...EMPTY_SUMMARY, total: files.length };
 	for (const file of files) {
+		if (file.submodule) summary.submodules += 1;
 		if (file.kind === "untracked") {
 			summary.untracked += 1;
 		} else if (file.kind === "conflicted") {
@@ -49,17 +51,28 @@ function summarize(files: ChangedFile[]): ChangeSummary {
 	return summary;
 }
 
-const TRACKED_ENTRY = /^1 (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/;
-const RENAMED_ENTRY = /^2 (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/;
-const UNMERGED_ENTRY = /^u (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/;
+const TRACKED_ENTRY = /^1 (\S{2}) (\S{4}) \S+ \S+ \S+ \S+ \S+ (.*)$/;
+const RENAMED_ENTRY = /^2 (\S{2}) (\S{4}) \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/;
+const UNMERGED_ENTRY = /^u (\S{2}) (\S{4}) \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/;
 
-function trackedFile(xy: string, path: string, origPath?: string): ChangedFile {
+function submoduleFlags(sub: string): SubmoduleFlags | undefined {
+	if (!sub.startsWith("S")) return undefined;
+	return {
+		commitChanged: sub[1] !== ".",
+		modified: sub[2] !== ".",
+		untracked: sub[3] !== ".",
+	};
+}
+
+function trackedFile(xy: string, sub: string, path: string, origPath?: string): ChangedFile {
 	const file: ChangedFile = {
 		path,
 		kind: "tracked",
 		indexStatus: xy[0] ?? ".",
 		workingStatus: xy[1] ?? ".",
 	};
+	const flags = submoduleFlags(sub);
+	if (flags) file.submodule = flags;
 	if (origPath !== undefined) file.origPath = origPath;
 	return file;
 }
@@ -101,7 +114,7 @@ export function parseStatus(output: string): ParsedStatus {
 
 		if (record.startsWith("1 ")) {
 			const match = TRACKED_ENTRY.exec(record);
-			if (match) status.files.push(trackedFile(match[1] ?? "..", match[2] ?? ""));
+			if (match) status.files.push(trackedFile(match[1] ?? "..", match[2] ?? "", match[3] ?? ""));
 			continue;
 		}
 
@@ -117,7 +130,8 @@ export function parseStatus(output: string): ParsedStatus {
 				entry = entry.slice(0, tabIndex);
 			}
 			const match = RENAMED_ENTRY.exec(entry);
-			if (match) status.files.push(trackedFile(match[1] ?? "..", match[2] ?? "", origPath));
+			if (match)
+				status.files.push(trackedFile(match[1] ?? "..", match[2] ?? "", match[3] ?? "", origPath));
 			continue;
 		}
 
@@ -125,12 +139,15 @@ export function parseStatus(output: string): ParsedStatus {
 			const match = UNMERGED_ENTRY.exec(record);
 			if (match) {
 				const kind: ChangeKind = "conflicted";
-				status.files.push({
-					path: match[2] ?? "",
+				const file: ChangedFile = {
+					path: match[3] ?? "",
 					kind,
 					indexStatus: match[1]?.[0] ?? "U",
 					workingStatus: match[1]?.[1] ?? "U",
-				});
+				};
+				const flags = submoduleFlags(match[2] ?? "");
+				if (flags) file.submodule = flags;
+				status.files.push(file);
 			}
 			continue;
 		}

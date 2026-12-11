@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import { ColorSchemeType } from "diff2html/lib/types";
 import { html as renderDiffHtml } from "diff2html";
 import "diff2html/bundles/css/diff2html.min.css";
-import type { DiffResult } from "../shared/types";
+import type { DiffPatch } from "../shared/types";
 import { Spinner } from "./StatusBadge";
 
 export interface DiffState {
 	loading: boolean;
-	result?: DiffResult;
+	result?: DiffPatch;
 	error?: string;
 }
 
@@ -18,7 +18,7 @@ const DIFF_OPTIONS = {
 	colorScheme: ColorSchemeType.AUTO,
 };
 
-export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracked?: number }) {
+export function DiffView({ state }: { state?: DiffState }) {
 	const html = useMemo(() => {
 		if (state?.result === undefined || state.result.patch.trim().length === 0) return "";
 		return renderDiffHtml(state.result.patch, DIFF_OPTIONS);
@@ -45,11 +45,7 @@ export function DiffView({ state, untracked = 0 }: { state?: DiffState; untracke
 		return (
 			<div>
 				{state.result?.truncated === true && <TruncatedNotice />}
-				<p className="py-6 text-sm text-muted">
-					{untracked > 0
-						? `No diff to show. ${untracked} untracked ${untracked === 1 ? "file is" : "files are"} not included in diffs.`
-						: "No changes"}
-				</p>
+				<p className="py-6 text-sm text-muted">No changes</p>
 			</div>
 		);
 	}

@@ -50,8 +50,44 @@ describe("parseStatus", () => {
 			modified: 1,
 			untracked: 1,
 			conflicted: 1,
+			submodules: 0,
 			total: 5,
 		});
+	});
+
+	test("attaches submodule flags to tracked and renamed entries", () => {
+		const status = parseStatus(
+			nulRecords(
+				"# branch.head main",
+				"1 .M S.M. 160000 160000 160000 1111111 2222222 vendor/dirty",
+				"1 .M S.MU 160000 160000 160000 3333333 4444444 vendor/untracked",
+				"2 R. SCMU 160000 160000 160000 5555555 6666666 R100 vendor/moved",
+				"vendor/old",
+			),
+		);
+
+		expect(status.files.map((file) => file.submodule)).toEqual([
+			{ commitChanged: false, modified: true, untracked: false },
+			{ commitChanged: false, modified: true, untracked: true },
+			{ commitChanged: true, modified: true, untracked: true },
+		]);
+		expect(status.changes).toEqual({
+			staged: 1,
+			modified: 2,
+			untracked: 0,
+			conflicted: 0,
+			submodules: 3,
+			total: 3,
+		});
+	});
+
+	test("leaves a plain entry without submodule flags", () => {
+		const status = parseStatus(
+			nulRecords("1 A. N... 100644 100644 100644 1111111 2222222 plain.txt"),
+		);
+
+		expect(status.files[0]?.submodule).toBeUndefined();
+		expect(status.changes.submodules).toBe(0);
 	});
 
 	test("marks a detached HEAD", () => {
