@@ -12,6 +12,7 @@ import type {
 } from "../shared/types";
 import { api } from "./api";
 import { CommitGraph } from "./CommitGraph";
+import { ConfirmButton } from "./ConfirmButton";
 import { DiffView, type DiffState } from "./DiffView";
 import {
 	aheadBehindLabel,
@@ -50,6 +51,16 @@ const COMMIT_SCOPES: { all: boolean; label: string }[] = [
 	{ all: false, label: "Current branch" },
 ];
 
+const COMMIT_MESSAGE_MAX_LENGTH = 5000;
+
+const STASH_TITLE = "Moves tracked changes into git stash; untracked files stay";
+
+const SUBMODULE_DIRTY_TITLE = "Commit or stash changes inside the submodules first";
+
+function fileHasStagedChanges(file: ChangedFile): boolean {
+	return file.kind === "tracked" && file.indexStatus !== ".";
+}
+
 export function RepoDetail({
 	repo,
 	onBack,
@@ -80,6 +91,14 @@ export function RepoDetail({
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	const [fetching, setFetching] = useState(false);
 	const [actionError, setActionError] = useState<string | null>(null);
+	const [actionStatus, setActionStatus] = useState<string | null>(null);
+	const [busyPath, setBusyPath] = useState<string | null>(null);
+	const [commitMessage, setCommitMessage] = useState("");
+	const [committing, setCommitting] = useState(false);
+	const [pulling, setPulling] = useState(false);
+	const [pushing, setPushing] = useState(false);
+	const [stashing, setStashing] = useState(false);
+	const [updatingSubmodules, setUpdatingSubmodules] = useState(false);
 	const [diffMode, setDiffMode] = useState<DiffMode>("working");
 	const [diffs, setDiffs] = useState<Partial<Record<DiffMode, DiffState>>>({});
 	const [untrackedDiff, setUntrackedDiff] = useState<{ path: string; state: DiffState } | null>(
@@ -295,14 +314,68 @@ export function RepoDetail({
 	const currentLocalBranch =
 		branches?.find((branch) => branch.current && branch.kind === "local")?.name ?? "";
 	const trackedChanges = status === null ? 0 : trackedChangeCount(status.changes);
+	const stagedCount = status?.changes.staged ?? 0;
+	const upstream = status?.upstream ?? null;
+	const detached = status?.detached ?? false;
+	const behind = status?.behind ?? 0;
 	const branchLocked = trackedChanges > 0;
 	const branchPickerDisabled =
 		switching || branchLocked || branches === null || statusLoading || status === null;
+
+	const trimmedCommitMessage = commitMessage.trim();
+	const commitRefusal =
+		committing === true
+			? "A commit is already running."
+			: stagedCount === 0
+				? "Stage a change first."
+				: trimmedCommitMessage === ""
+					? "Enter a commit message."
+					: null;
+
+	const pullTarget = upstream ?? "upstream";
+	const pullConfirmLabel =
+		behind > 0 ? `Pull ${behind} commits from ${pullTarget}` : `Pull from ${pullTarget}`;
+	const pullRefusal =
+		detached === true
+			? "Detached HEAD cannot pull."
+			: upstream === null
+				? "This branch has no upstream to pull from."
+				: trackedChanges > 0
+					? "Commit or stash tracked changes before pulling."
+					: pulling
+						? "A pull is already running."
+						: null;
+
+	const pushRefusal =
+		detached === true
+			? "Detached HEAD cannot push."
+			: upstream === null
+				? "This branch has no upstream to push to."
+				: behind > 0
+					? "Pull first: your branch is behind its upstream."
+					: pushing
+						? "A push is already running."
+						: null;
+
+	const submoduleUpdateCount =
+		submodules?.filter((entry) => !entry.initialized || entry.outOfSync).length ?? 0;
+	const submodulesDirty = submodules?.some((entry) => entry.modified || entry.untracked) ?? false;
+	const submodulesUpdateRefusal = submodulesDirty
+		? SUBMODULE_DIRTY_TITLE
+		: updatingSubmodules
+			? "An update is already running."
+			: null;
+
+	function beginAction() {
+		setActionError(null);
+		setActionStatus(null);
+	}
 
 	async function handleSwitchBranch(event: ChangeEvent<HTMLSelectElement>) {
 		const branch = event.target.value;
 		if (branch === "" || branch === currentLocalBranch) return;
 
+		beginAction();
 		setSwitching(true);
 		setSwitchError(null);
 		const result = await api.switchBranch(repo.id, branch);
@@ -316,9 +389,112 @@ export function RepoDetail({
 		await reload();
 	}
 
+	async function handleStageToggle(file: ChangedFile) {
+		beginAction();
+		setBusyPath(file.path);
+		const result = fileHasStagedChanges(file)
+			? await api.unstageFile(repo.id, file.path)
+			: await api.stageFile(repo.id, file.path);
+		setBusyPath(null);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		await reload();
+	}
+
+	async function handleCommit() {
+		if (trimmedCommitMessage === "" || stagedCount === 0 || committing) return;
+
+		beginAction();
+		setCommitting(true);
+		const result = await api.commitStaged(repo.id, trimmedCommitMessage);
+		setCommitting(false);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		setCommitMessage("");
+		setActionStatus(`Committed ${result.value.shortHash}`);
+		await reload();
+	}
+
+	async function handlePull() {
+		if (pullRefusal !== null) return;
+
+		beginAction();
+		setPulling(true);
+		const result = await api.pullRepo(repo.id);
+		setPulling(false);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		setActionStatus(`Pulled from ${pullTarget}`);
+		await reload();
+	}
+
+	async function handlePush() {
+		if (pushRefusal !== null) return;
+
+		beginAction();
+		setPushing(true);
+		const result = await api.pushRepo(repo.id);
+		setPushing(false);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		setActionStatus(`Pushed to ${pullTarget}`);
+		await reload();
+	}
+
+	async function handleStash() {
+		if (trackedChanges === 0 || stashing) return;
+
+		beginAction();
+		setStashing(true);
+		const result = await api.stashPush(repo.id, "");
+		setStashing(false);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		setActionStatus(result.value.message);
+		await reload();
+	}
+
+	async function handleUpdateSubmodules() {
+		if (submodulesUpdateRefusal !== null) return;
+
+		const count = submoduleUpdateCount;
+		beginAction();
+		setUpdatingSubmodules(true);
+		const result = await api.updateSubmodules(repo.id);
+		setUpdatingSubmodules(false);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		setActionStatus(count === 1 ? "Updated 1 submodule" : `Updated ${count} submodules`);
+		await reload();
+	}
+
 	async function handleFetch() {
 		setFetching(true);
-		setActionError(null);
+		beginAction();
 		const result = await api.fetchRepo(repo.id);
 		setFetching(false);
 
@@ -331,19 +507,19 @@ export function RepoDetail({
 	}
 
 	async function handleOpenCommit(hash: string) {
-		setActionError(null);
+		beginAction();
 		const result = await api.openCommit(repo.id, hash);
 		if (!result.ok) setActionError(result.error.message);
 	}
 
 	async function handleOpenRemote() {
-		setActionError(null);
+		beginAction();
 		const result = await api.openRemote(repo.id);
 		if (!result.ok) setActionError(result.error.message);
 	}
 
 	async function handleToggleFavourite() {
-		setActionError(null);
+		beginAction();
 		const result = await api.setFavourite(repo.id, !favourite);
 		if (!result.ok) {
 			setActionError(result.error.message);
@@ -353,19 +529,19 @@ export function RepoDetail({
 	}
 
 	async function handleOpenInEditor() {
-		setActionError(null);
+		beginAction();
 		const result = await api.openRepo(repo.id, "editor");
 		if (!result.ok) setActionError(result.error.message);
 	}
 
 	async function handleReveal() {
-		setActionError(null);
+		beginAction();
 		const result = await api.openRepo(repo.id, "fileManager");
 		if (!result.ok) setActionError(result.error.message);
 	}
 
 	async function handleRemove() {
-		setActionError(null);
+		beginAction();
 		const result = await api.removeRepo(repo.id);
 		if (!result.ok) {
 			setActionError(result.error.message);
@@ -378,7 +554,7 @@ export function RepoDetail({
 		if (opening !== null) return;
 
 		setOpening(entry.path);
-		setActionError(null);
+		beginAction();
 		try {
 			const added = await api.addRepo(entry.absolutePath);
 			if (added.ok) {
@@ -483,6 +659,24 @@ export function RepoDetail({
 								<Icon name="refresh" />
 								Refresh
 							</button>
+							<ConfirmButton
+								label={pulling ? "Pulling…" : "Pull"}
+								confirmLabel={pullConfirmLabel}
+								icon="download"
+								title={pullRefusal ?? pullConfirmLabel}
+								disabled={pullRefusal !== null}
+								onConfirm={() => void handlePull()}
+							/>
+							<button
+								type="button"
+								className={SECONDARY_BUTTON}
+								disabled={pushRefusal !== null}
+								title={pushRefusal ?? `Push to ${pullTarget}`}
+								onClick={() => void handlePush()}
+							>
+								{pushing ? <Spinner label={`Pushing ${repo.name}`} /> : <Icon name="external" />}
+								{pushing ? "Pushing…" : "Push"}
+							</button>
 							<button
 								type="button"
 								className={PRIMARY_BUTTON}
@@ -586,15 +780,32 @@ export function RepoDetail({
 						{actionError}
 					</div>
 				)}
+				{actionStatus !== null && (
+					<p role="status" className="mb-4 text-sm font-medium text-success">
+						{actionStatus}
+					</p>
+				)}
 
 				<div className="grid gap-6 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
 					<div className="min-w-0 space-y-6 self-start">
 						<section className="min-w-0">
-							<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+							<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
 								<h2>Changed files</h2>
-								<span className="text-sm text-muted tabular-nums">
-									{statusLoading && status === null ? "" : files.length}
-								</span>
+								<div className="flex items-center gap-2">
+									{trackedChanges > 0 && (
+										<ConfirmButton
+											small
+											label={stashing ? "Stashing…" : "Stash changes"}
+											confirmLabel={`Stash ${trackedChanges} file${trackedChanges === 1 ? "" : "s"}`}
+											title={STASH_TITLE}
+											disabled={stashing}
+											onConfirm={() => void handleStash()}
+										/>
+									)}
+									<span className="text-sm text-muted tabular-nums">
+										{statusLoading && status === null ? "" : files.length}
+									</span>
+								</div>
 							</div>
 
 							{statusError !== null ? (
@@ -610,56 +821,126 @@ export function RepoDetail({
 								<p className="py-6 text-sm text-muted">No changes</p>
 							) : (
 								<ul>
-									{files.map((file) => (
-										<li
-											key={`${file.origPath ?? ""}:${file.path}`}
-											className="flex items-start gap-3 border-b border-rule px-1 py-2"
-										>
-											<span
-												aria-hidden="true"
-												className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
+									{files.map((file) => {
+										const stageBusy = busyPath === file.path;
+										const stageLabel = fileHasStagedChanges(file) ? "Unstage" : "Stage";
+										const stageBusyLabel = fileHasStagedChanges(file) ? "Unstaging" : "Staging";
+
+										return (
+											<li
+												key={`${file.origPath ?? ""}:${file.path}`}
+												className="flex items-start gap-3 border-b border-rule px-1 py-2"
 											>
-												{fileStatusLetter(file)}
-											</span>
-											{file.kind === "untracked" ? (
-												<button
-													type="button"
-													aria-label={`View diff for ${filePathLabel(file)}`}
-													aria-pressed={untrackedDiff?.path === file.path}
-													title={filePathLabel(file)}
-													onClick={() => {
-														commitDiffToken.current += 1;
-														setSelectedCommit(null);
-														setCommitDiff(undefined);
-														setDiffMode("working");
-														void loadUntrackedDiff(file.path);
-													}}
-													className={`min-w-0 rounded-input text-left font-outlier text-xs break-all underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent ${
-														untrackedDiff?.path === file.path ? "text-accent" : "text-ink-2"
-													}`}
-												>
-													{filePathLabel(file)}
-												</button>
-											) : (
 												<span
-													className="min-w-0 font-outlier text-xs break-all text-ink-2"
-													title={filePathLabel(file)}
+													aria-hidden="true"
+													className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
 												>
-													{filePathLabel(file)}
+													{fileStatusLetter(file)}
 												</span>
-											)}
-										</li>
-									))}
+												{file.kind === "untracked" ? (
+													<button
+														type="button"
+														aria-label={`View diff for ${filePathLabel(file)}`}
+														aria-pressed={untrackedDiff?.path === file.path}
+														title={filePathLabel(file)}
+														onClick={() => {
+															commitDiffToken.current += 1;
+															setSelectedCommit(null);
+															setCommitDiff(undefined);
+															setDiffMode("working");
+															void loadUntrackedDiff(file.path);
+														}}
+														className={`min-w-0 flex-1 rounded-input text-left font-outlier text-xs break-all underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent ${
+															untrackedDiff?.path === file.path ? "text-accent" : "text-ink-2"
+														}`}
+													>
+														{filePathLabel(file)}
+													</button>
+												) : (
+													<span
+														className="min-w-0 flex-1 font-outlier text-xs break-all text-ink-2"
+														title={filePathLabel(file)}
+													>
+														{filePathLabel(file)}
+													</span>
+												)}
+												{file.kind !== "conflicted" && (
+													<button
+														type="button"
+														className={`${SMALL_BUTTON} shrink-0`}
+														aria-label={`${stageLabel} ${filePathLabel(file)}`}
+														title={
+															busyPath === null
+																? undefined
+																: "Wait for the current file operation to finish."
+														}
+														disabled={busyPath !== null}
+														onClick={() => void handleStageToggle(file)}
+													>
+														{stageBusy && (
+															<Spinner label={`${stageBusyLabel} ${filePathLabel(file)}`} />
+														)}
+														{stageBusy ? `${stageBusyLabel}…` : stageLabel}
+													</button>
+												)}
+											</li>
+										);
+									})}
 								</ul>
 							)}
 						</section>
 
+						<section aria-labelledby="commit-heading" className="min-w-0">
+							<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+								<h2 id="commit-heading">Commit</h2>
+								<span className="text-sm text-muted tabular-nums">{stagedCount} staged</span>
+							</div>
+							<label
+								htmlFor="commit-message"
+								className="mb-1 block font-display text-xs text-muted"
+							>
+								Message
+							</label>
+							<textarea
+								id="commit-message"
+								value={commitMessage}
+								maxLength={COMMIT_MESSAGE_MAX_LENGTH}
+								rows={3}
+								onChange={(event) => setCommitMessage(event.target.value)}
+								className="block w-full resize-y rounded-input border border-rule-2 bg-paper px-2 py-1.5 font-outlier text-sm text-ink"
+							/>
+							<p className="mt-1 text-xs text-muted">
+								Your configured git commit hooks run when you commit.
+							</p>
+							<button
+								type="button"
+								className={`${PRIMARY_BUTTON} mt-2`}
+								disabled={commitRefusal !== null}
+								title={commitRefusal ?? "Commit the staged changes"}
+								onClick={() => void handleCommit()}
+							>
+								{committing ? <Spinner label="Committing staged changes" /> : <Icon name="plus" />}
+								{committing ? "Committing…" : "Commit staged changes"}
+							</button>
+						</section>
+
 						{showSubmodules && (
 							<section aria-labelledby="submodules-heading" className="min-w-0">
-								<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+								<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
 									<h2 id="submodules-heading">Submodules</h2>
 									<div className="flex items-center gap-2">
 										{submodulesLoading && <Spinner label="Loading submodules" />}
+										{submoduleUpdateCount > 0 && (
+											<ConfirmButton
+												small
+												label={updatingSubmodules ? "Updating…" : "Update submodules"}
+												confirmLabel={`Update ${submoduleUpdateCount} submodule${submoduleUpdateCount === 1 ? "" : "s"}`}
+												title={submodulesUpdateRefusal ?? "Init and update submodules that need it"}
+												icon="refresh"
+												disabled={submodulesUpdateRefusal !== null}
+												onConfirm={() => void handleUpdateSubmodules()}
+											/>
+										)}
 										<span className="text-sm text-muted tabular-nums">
 											{submodules?.length ?? 0}
 										</span>

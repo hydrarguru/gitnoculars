@@ -14,13 +14,39 @@ repository, and statuses refresh every minute while the window is focused. The
 header toggle can also fetch every 15 minutes for you. Untracked files open as
 an all-added diff from the changed-file list.
 
+It can also stage and unstage files, commit staged changes, pull `--ff-only`,
+push, stash tracked changes, and initialise or update submodules. See
+[Write operations](#write-operations) for the guardrails.
+
 Commits render as a graph across every branch, with branch and tag chips, and
 clicking one shows its diff or opens it on the web remote. Repositories with
 submodules list them with their pinned commit and working state, and a submodule
 can be opened as its own repository.
 
-It cannot commit, pull, push, merge, rebase, stash, reset, clean, stage, discard,
-initialise, or update submodules. Nothing in the app destroys work.
+It cannot merge, rebase, reset, clean, discard, amend, force-push, apply or pop a
+stash, or solve conflicts. Nothing in the app destroys work.
+
+## Write operations
+
+Gitnoculars may add to or sync a repository, never discard or overwrite work:
+
+- Stage or unstage a single changed file.
+- Commit staged changes with a message. Git's configured hooks run.
+- Pull `--ff-only` (refused on a detached HEAD, without an upstream, or with
+  tracked changes) or push the current branch (refused when behind its
+  upstream). Both run your hooks.
+- Stash tracked changes. Untracked files stay where they are, and the saved
+  stash entry is named so you can find it in your terminal.
+- Initialise and update submodules, refusing when a submodule has local changes.
+
+Guardrails: no force flags, no `--amend`, no `--no-verify`; file paths must come
+from a fresh status; every write serializes per repository and is logged to
+`operations.log` next to `repos.json` in the app data directory (operation,
+arguments, and outcome, never file contents). Pull, stash, and submodule updates
+ask for confirmation before they run.
+
+Merge, rebase, reset, clean, discard, conflict resolution, and applying or
+popping a stash stay in your terminal.
 
 ## Requirements
 

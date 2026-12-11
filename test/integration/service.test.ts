@@ -7,13 +7,16 @@ import { GRAPH_PAGE_SIZE } from "../../src/bun/commits";
 import { GitnocularsService } from "../../src/bun/service";
 import { RepoStore } from "../../src/bun/store";
 import { normalizeTopLevel } from "../../src/shared/paths";
+import type { AuditEntry } from "../../src/bun/audit";
 import type { FetchDone, FetchProgress, SubmoduleEntry } from "../../src/shared/types";
 import { git, makeTempDir, removeDir, writeFile } from "../helpers/temp";
 
 let root: string;
+let auditFile: string;
 
 beforeEach(async () => {
 	root = await makeTempDir("service");
+	auditFile = join(root, "state", "operations.log");
 });
 
 afterEach(async () => {
@@ -26,6 +29,7 @@ async function makeService(): Promise<GitnocularsService> {
 	return new GitnocularsService({
 		gitPath: info.path,
 		store: new RepoStore(join(root, "state", "repos.json")),
+		auditFile,
 	});
 }
 
@@ -1088,5 +1092,576 @@ describe("getUntrackedDiff", () => {
 		if (result.ok) return;
 		expect(result.error.code).toBe("diff_failed");
 		expect(result.error.message).toContain("binary");
+	});
+});
+
+describe("write operations", () => {
+	const README = "readme.txt";
+
+	async function repoWithService(name = "repo") {
+		const repo = await createRepo(name);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		return { repo, service, id };
+	}
+
+	async function headOf(repo: string): Promise<string> {
+		return (await git(repo, ["rev-parse", "HEAD"])).trim();
+	}
+
+	async function configureIdentity(repo: string): Promise<void> {
+		await git(repo, ["config", "user.name", "Write Test"]);
+		await git(repo, ["config", "user.email", "write@test.example"]);
+	}
+
+	async function auditEntries(): Promise<AuditEntry[]> {
+		if (!existsSync(auditFile)) return [];
+		const text = await Bun.file(auditFile).text();
+		return text
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => JSON.parse(line) as AuditEntry);
+	}
+
+	function restoreEnv(name: string, value: string | undefined): void {
+		if (value === undefined) delete process.env[name];
+		else process.env[name] = value;
+	}
+
+	describe("stageFile", () => {
+		test("stages an untracked file", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "note.txt"), "stage me\n");
+
+			const result = await service.stageFile(id, "note.txt");
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			const status = await service.getStatus(id);
+			expect(status.ok).toBe(true);
+			if (!status.ok) return;
+			const entry = status.value.files.find((file) => file.path === "note.txt");
+			expect(entry?.indexStatus).toBe("A");
+			expect(entry?.workingStatus).toBe(".");
+			expect(status.value.changes.staged).toBe(1);
+		});
+
+		test("refuses a path that is not in the status list", async () => {
+			const { service, id } = await repoWithService();
+
+			const result = await service.stageFile(id, "missing.txt");
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("invalid_path");
+			expect(result.error.message).toContain("missing.txt");
+		});
+
+		test("refuses a traversal path", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(root, "outside.txt"), "outside\n");
+			await writeFile(join(repo, "inside.txt"), "inside\n");
+
+			const result = await service.stageFile(id, "../outside.txt");
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("invalid_path");
+		});
+
+		test("refuses a conflicted file", async () => {
+			const { repo, service, id } = await repoWithService();
+			await git(repo, ["checkout", "-q", "-b", "side"]);
+			await writeFile(join(repo, README), "side\n");
+			await git(repo, ["commit", "-qam", "side"]);
+			await git(repo, ["checkout", "-q", "main"]);
+			await writeFile(join(repo, README), "main\n");
+			await git(repo, ["commit", "-qam", "main"]);
+			await git(repo, ["merge", "side"]).catch(() => "");
+
+			const result = await service.stageFile(id, README);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("dirty_tree");
+			expect(result.error.message.toLowerCase()).toContain("conflict");
+			const status = await service.getStatus(id);
+			if (status.ok) {
+				expect(status.value.files.find((file) => file.path === README)?.kind).toBe("conflicted");
+			}
+		});
+	});
+
+	describe("unstageFile", () => {
+		test("returns a staged file to the working tree", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "changed\n");
+			await git(repo, ["add", README]);
+
+			const result = await service.unstageFile(id, README);
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			const status = await service.getStatus(id);
+			expect(status.ok).toBe(true);
+			if (!status.ok) return;
+			const entry = status.value.files.find((file) => file.path === README);
+			expect(entry?.indexStatus).toBe(".");
+			expect(entry?.workingStatus).toBe("M");
+			expect(status.value.changes.staged).toBe(0);
+		});
+
+		test("refuses an untracked file", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "loose.txt"), "loose\n");
+
+			const result = await service.unstageFile(id, "loose.txt");
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("invalid_path");
+			expect(result.error.message).toContain("Untracked");
+		});
+
+		test("refuses a tracked file with nothing staged", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "unstaged\n");
+
+			const result = await service.unstageFile(id, README);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("stage_failed");
+			expect(result.error.message).toContain("nothing staged");
+		});
+	});
+
+	describe("commitStaged", () => {
+		test("commits staged changes and returns the new hash", async () => {
+			const { repo, service, id } = await repoWithService();
+			await configureIdentity(repo);
+			await writeFile(join(repo, "feature.txt"), "feature\n");
+			await git(repo, ["add", "feature.txt"]);
+
+			const result = await service.commitStaged(id, "  feat: add feature  ");
+
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			expect(result.value.hash).toMatch(/^[0-9a-f]{40}$/);
+			expect(result.value.shortHash).toBe(result.value.hash.slice(0, 7));
+			expect(await headOf(repo)).toBe(result.value.hash);
+			expect((await git(repo, ["log", "-1", "--format=%s"])).trim()).toBe("feat: add feature");
+		});
+
+		test("refuses when nothing is staged", async () => {
+			const { repo, service, id } = await repoWithService();
+			await configureIdentity(repo);
+
+			const result = await service.commitStaged(id, "feat: empty");
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("nothing_staged");
+		});
+
+		test("rejects an empty, NUL, or oversized message", async () => {
+			const { repo, service, id } = await repoWithService();
+			await configureIdentity(repo);
+			const messages = ["   \n\t ", "bad\0message", "x".repeat(5001)];
+
+			for (const message of messages) {
+				const result = await service.commitStaged(id, message);
+				expect(result.ok).toBe(false);
+				if (result.ok) continue;
+				expect(result.error.code).toBe("commit_failed");
+			}
+			const empty = await service.commitStaged(id, "");
+			if (!empty.ok) expect(empty.error.message).toBe("Write a commit message first.");
+		});
+
+		test.skipIf(process.platform === "win32")(
+			"surfaces a failing pre-commit hook and leaves HEAD alone",
+			async () => {
+				const { repo, service, id } = await repoWithService();
+				await configureIdentity(repo);
+				const hooks = join(repo, ".git", "hooks");
+				await mkdir(hooks, { recursive: true });
+				const hook = join(hooks, "pre-commit");
+				await writeFile(hook, "#!/bin/sh\necho 'hook says no' >&2\nexit 1\n");
+				chmodSync(hook, 0o755);
+				await writeFile(join(repo, README), "blocked\n");
+				await git(repo, ["add", README]);
+				const before = await headOf(repo);
+
+				const result = await service.commitStaged(id, "feat: blocked");
+
+				expect(result.ok).toBe(false);
+				if (result.ok) return;
+				expect(result.error.code).toBe("commit_failed");
+				expect(result.error.message).toContain("hook says no");
+				expect(await headOf(repo)).toBe(before);
+				const entries = await auditEntries();
+				expect(entries[entries.length - 1]).toMatchObject({ operation: "commit", ok: false });
+			},
+		);
+
+		test("refuses to commit without a configured identity", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "identity\n");
+			await git(repo, ["add", README]);
+			const before = await headOf(repo);
+			const emptyGlobal = join(root, "empty-global");
+			const emptySystem = join(root, "empty-system");
+			await writeFile(emptyGlobal, "");
+			await writeFile(emptySystem, "");
+			const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+			const previousSystem = process.env.GIT_CONFIG_SYSTEM;
+			process.env.GIT_CONFIG_GLOBAL = emptyGlobal;
+			process.env.GIT_CONFIG_SYSTEM = emptySystem;
+			try {
+				const result = await service.commitStaged(id, "feat: no identity");
+
+				expect(result.ok).toBe(false);
+				if (result.ok) return;
+				expect(result.error.code).toBe("missing_identity");
+				expect(result.error.message).toContain("user.name");
+				expect(result.error.message).toContain("user.email");
+				expect(await headOf(repo)).toBe(before);
+			} finally {
+				restoreEnv("GIT_CONFIG_GLOBAL", previousGlobal);
+				restoreEnv("GIT_CONFIG_SYSTEM", previousSystem);
+			}
+		});
+	});
+
+	describe("pullRepo", () => {
+		async function behindRemote(name = "repo") {
+			const repo = await createRepo(name);
+			const remote = await attachRemote(repo);
+			const other = join(root, "other");
+			await git(root, ["clone", "-q", "-b", "main", remote, other]);
+			await writeFile(join(other, "remote.txt"), "remote\n");
+			await git(other, ["add", "."]);
+			await git(other, ["commit", "-qm", "remote change"]);
+			await git(other, ["push", "-q", "origin", "main"]);
+			const service = await makeService();
+			const id = await addRepo(service, repo);
+			return { repo, remote, other, service, id };
+		}
+
+		test("fast-forwards behind commits from the remote", async () => {
+			const { repo, service, id } = await behindRemote();
+
+			const result = await service.pullRepo(id);
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			expect(await Bun.file(join(repo, "remote.txt")).text()).toBe("remote\n");
+		});
+
+		test("refuses a dirty tracked tree and changes nothing", async () => {
+			const { repo, service, id } = await behindRemote();
+			await writeFile(join(repo, README), "dirty\n");
+			const before = await headOf(repo);
+
+			const result = await service.pullRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("dirty_tree");
+			expect(result.error.message).toContain("1 file(s)");
+			expect(await headOf(repo)).toBe(before);
+		});
+
+		test("refuses a branch without an upstream", async () => {
+			const { service, id } = await repoWithService();
+
+			const result = await service.pullRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("no_upstream");
+		});
+
+		test("refuses a diverged branch and keeps HEAD", async () => {
+			const { repo, other, service, id } = await behindRemote();
+			await writeFile(join(other, "remote-2.txt"), "remote\n");
+			await git(other, ["add", "."]);
+			await git(other, ["commit", "-qm", "remote again"]);
+			await git(other, ["push", "-q", "origin", "main"]);
+			await writeFile(join(repo, "local.txt"), "local\n");
+			await git(repo, ["add", "."]);
+			await git(repo, ["commit", "-qm", "local"]);
+			const before = await headOf(repo);
+
+			const result = await service.pullRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("pull_failed");
+			expect(result.error.message).toContain("fast-forward");
+			expect(await headOf(repo)).toBe(before);
+			expect(existsSync(join(repo, "remote-2.txt"))).toBe(false);
+		});
+	});
+
+	describe("pushRepo", () => {
+		test("pushes an ahead commit to the remote", async () => {
+			const { repo, service, id } = await repoWithService();
+			const remote = await attachRemote(repo);
+			await writeFile(join(repo, "more.txt"), "more\n");
+			await git(repo, ["add", "."]);
+			await git(repo, ["commit", "-qm", "ahead"]);
+
+			const result = await service.pushRepo(id);
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			expect((await git(remote, ["rev-parse", "main"])).trim()).toBe(await headOf(repo));
+		});
+
+		test("refuses when behind the upstream and pushes nothing", async () => {
+			const { repo, service, id } = await repoWithService();
+			const remote = await attachRemote(repo);
+			const other = join(root, "other");
+			await git(root, ["clone", "-q", "-b", "main", remote, other]);
+			await writeFile(join(other, "remote.txt"), "remote\n");
+			await git(other, ["add", "."]);
+			await git(other, ["commit", "-qm", "remote change"]);
+			await git(other, ["push", "-q", "origin", "main"]);
+			await git(repo, ["fetch", "-q", "origin"]);
+			const remoteBefore = (await git(remote, ["rev-parse", "main"])).trim();
+
+			const result = await service.pushRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("behind_upstream");
+			expect(result.error.message).toContain("1 commit(s) behind origin/main");
+			expect((await git(remote, ["rev-parse", "main"])).trim()).toBe(remoteBefore);
+		});
+
+		test("refuses a branch without an upstream", async () => {
+			const { service, id } = await repoWithService();
+
+			const result = await service.pushRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("no_upstream");
+		});
+
+		test("reports an unreachable remote with git's first line", async () => {
+			const { repo, service, id } = await repoWithService();
+			const remote = await attachRemote(repo);
+			await removeDir(remote);
+			const probe = Bun.spawn(["git", "push"], {
+				cwd: repo,
+				stdout: "pipe",
+				stderr: "pipe",
+				env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+			});
+			const stderr = await new Response(probe.stderr).text();
+			await probe.exited;
+			const expected = stderr.trim().split(/\r?\n/, 1)[0] ?? "";
+
+			const result = await service.pushRepo(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("push_failed");
+			expect(expected.length).toBeGreaterThan(0);
+			expect(result.error.message.startsWith(expected)).toBe(true);
+		});
+	});
+
+	describe("stashPush", () => {
+		test("stashes tracked changes and leaves untracked files alone", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "changed\n");
+			await writeFile(join(repo, "loose.txt"), "loose\n");
+
+			const result = await service.stashPush(id, "");
+
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			expect(result.value.message.startsWith("Saved")).toBe(true);
+			expect((await git(repo, ["stash", "list"])).trim().split(/\r?\n/)).toHaveLength(1);
+			expect((await git(repo, ["status", "--porcelain"])).trim()).toBe("?? loose.txt");
+			expect(existsSync(join(repo, "loose.txt"))).toBe(true);
+			expect(await Bun.file(join(repo, README)).text()).toBe("hello\n");
+		});
+
+		test("refuses when only untracked files changed", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "loose.txt"), "loose\n");
+
+			const result = await service.stashPush(id, "");
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("nothing_to_stash");
+			expect(result.error.message).toBe(
+				"No tracked changes to stash. Untracked files are left alone.",
+			);
+			expect(existsSync(join(repo, "loose.txt"))).toBe(true);
+		});
+
+		test("keeps a custom stash message", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "wip\n");
+
+			const result = await service.stashPush(id, "wip: notes");
+
+			expect(result.ok).toBe(true);
+			const subject = (await git(repo, ["stash", "list", "--format=%s"])).trim();
+			expect(subject).toContain("wip: notes");
+		});
+	});
+
+	describe("updateSubmodules", () => {
+		async function writeSubmoduleRepo() {
+			const remote = join(root, "sub-remote.git");
+			await git(root, ["init", "-q", "--bare", remote]);
+			await git(remote, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+			const source = join(root, "sub-source");
+			await mkdir(source, { recursive: true });
+			await git(source, ["init", "-q", "-b", "main"]);
+			await writeFile(join(source, "sub.txt"), "sub\n");
+			await git(source, ["add", "sub.txt"]);
+			await git(source, ["commit", "-qm", "sub initial"]);
+			const pinned = (await git(source, ["rev-parse", "HEAD"])).trim();
+			await git(source, ["remote", "add", "origin", remote]);
+			await git(source, ["push", "-q", "origin", "main"]);
+
+			const repo = await createRepo();
+			await git(repo, [
+				"-c",
+				"protocol.file.allow=always",
+				"submodule",
+				"add",
+				"-q",
+				remote,
+				"libs/sub",
+			]);
+			await git(repo, ["add", ".gitmodules", "libs/sub"]);
+			await git(repo, ["commit", "-qm", "add submodule"]);
+			const service = await makeService();
+			const id = await addRepo(service, repo);
+			return { repo, pinned, service, id, subPath: join(repo, "libs", "sub") };
+		}
+
+		async function submodulesOf(
+			service: GitnocularsService,
+			id: string,
+		): Promise<SubmoduleEntry[]> {
+			const result = await service.getSubmodules(id);
+			expect(result.ok).toBe(true);
+			if (!result.ok) return [];
+			return result.value;
+		}
+
+		test("initialises a deinitialised submodule", async () => {
+			const { repo, pinned, service, id, subPath } = await writeSubmoduleRepo();
+			await git(repo, [
+				"-c",
+				"protocol.file.allow=always",
+				"submodule",
+				"deinit",
+				"-f",
+				"libs/sub",
+			]);
+			await removeDir(join(repo, ".git", "modules", "libs", "sub"));
+			expect(existsSync(join(subPath, "sub.txt"))).toBe(false);
+			const configFile = join(root, "submodule-global.cfg");
+			await writeFile(configFile, '[protocol "file"]\n\tallow = always\n');
+			const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+			process.env.GIT_CONFIG_GLOBAL = configFile;
+			try {
+				const result = await service.updateSubmodules(id);
+
+				expect(result).toEqual({ ok: true, value: undefined });
+			} finally {
+				restoreEnv("GIT_CONFIG_GLOBAL", previousGlobal);
+			}
+			const entry = (await submodulesOf(service, id)).find((item) => item.path === "libs/sub");
+			expect(entry).toMatchObject({ commit: pinned, initialized: true });
+			expect(existsSync(join(subPath, "sub.txt"))).toBe(true);
+			expect((await git(subPath, ["rev-parse", "HEAD"])).trim()).toBe(pinned);
+		});
+
+		test("fixes an out-of-sync submodule", async () => {
+			const { pinned, service, id, subPath } = await writeSubmoduleRepo();
+			await git(subPath, ["switch", "-q", "-c", "moved"]);
+			await writeFile(join(subPath, "moved.txt"), "moved\n");
+			await git(subPath, ["add", "moved.txt"]);
+			await git(subPath, ["commit", "-qm", "moved"]);
+
+			const result = await service.updateSubmodules(id);
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			expect((await git(subPath, ["rev-parse", "HEAD"])).trim()).toBe(pinned);
+		});
+
+		test("refuses a dirty submodule and changes nothing", async () => {
+			const { service, id, subPath } = await writeSubmoduleRepo();
+			await writeFile(join(subPath, "sub.txt"), "dirty\n");
+			const before = await headOf(subPath);
+
+			const result = await service.updateSubmodules(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("dirty_tree");
+			expect(result.error.message).toContain("libs/sub");
+			expect((await git(subPath, ["rev-parse", "HEAD"])).trim()).toBe(before);
+			expect(await Bun.file(join(subPath, "sub.txt")).text()).toBe("dirty\n");
+		});
+
+		test("refuses a repository without submodules", async () => {
+			const { service, id } = await repoWithService();
+
+			const result = await service.updateSubmodules(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("submodule_failed");
+			expect(result.error.message).toBe("This repository has no submodules.");
+		});
+	});
+
+	describe("guardrails", () => {
+		test("audits each write and logs nothing for a refusal", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "note.txt"), "audit\n");
+			const staged = await service.stageFile(id, "note.txt");
+			expect(staged.ok).toBe(true);
+
+			const refused = await service.stageFile(id, "missing.txt");
+			expect(refused.ok).toBe(false);
+
+			const entries = await auditEntries();
+			expect(entries).toHaveLength(1);
+			expect(entries[0]).toMatchObject({
+				repo: normalizeTopLevel(await realpath(repo)),
+				operation: "stage",
+				args: ["add", "--", "note.txt"],
+				ok: true,
+			});
+			expect(typeof entries[0]?.at).toBe("string");
+		});
+
+		test("serializes concurrent stash operations", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "changed\n");
+
+			const [first, second] = await Promise.all([
+				service.stashPush(id, ""),
+				service.stashPush(id, "second"),
+			]);
+
+			expect(first.ok).toBe(true);
+			expect(second.ok).toBe(false);
+			if (second.ok) return;
+			expect(second.error.code).toBe("nothing_to_stash");
+			expect((await git(repo, ["stash", "list"])).trim().split(/\r?\n/)).toHaveLength(1);
+		});
 	});
 });

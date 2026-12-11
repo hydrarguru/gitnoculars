@@ -23,7 +23,17 @@ export type ErrorCode =
 	| "open_failed"
 	| "dialog_failed"
 	| "update_failed"
-	| "store_failed";
+	| "store_failed"
+	| "missing_identity"
+	| "nothing_staged"
+	| "nothing_to_stash"
+	| "behind_upstream"
+	| "stage_failed"
+	| "commit_failed"
+	| "pull_failed"
+	| "push_failed"
+	| "stash_failed"
+	| "submodule_failed";
 
 export interface AppFailure {
 	code: ErrorCode;
@@ -90,6 +100,15 @@ export interface SubmoduleEntry {
 	outOfSync: boolean;
 	modified: boolean;
 	untracked: boolean;
+}
+
+export interface CommitResult {
+	hash: string;
+	shortHash: string;
+}
+
+export interface StashResult {
+	message: string;
 }
 
 export interface RepoStatus {
@@ -198,6 +217,25 @@ export interface AppRPC {
 				params: { id: RepoId };
 				response: Result<SubmoduleEntry[]>;
 			};
+			stageFile: {
+				params: { id: RepoId; path: string };
+				response: Result<void>;
+			};
+			unstageFile: {
+				params: { id: RepoId; path: string };
+				response: Result<void>;
+			};
+			commitStaged: {
+				params: { id: RepoId; message: string };
+				response: Result<CommitResult>;
+			};
+			pullRepo: { params: { id: RepoId }; response: Result<void> };
+			pushRepo: { params: { id: RepoId }; response: Result<void> };
+			stashPush: {
+				params: { id: RepoId; message: string };
+				response: Result<StashResult>;
+			};
+			updateSubmodules: { params: { id: RepoId }; response: Result<void> };
 			openCommit: {
 				params: { id: RepoId; hash: string };
 				response: Result<void>;

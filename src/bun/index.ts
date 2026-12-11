@@ -92,6 +92,7 @@ const channel = await Updater.localInfo.channel();
 const service = new GitnocularsService({
 	gitPath: git?.path ?? null,
 	store: new RepoStore(join(Utils.paths.userData, "repos.json")),
+	auditFile: join(Utils.paths.userData, "operations.log"),
 });
 
 const rpc = createAppRpc({

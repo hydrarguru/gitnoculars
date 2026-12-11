@@ -15,7 +15,9 @@ import type {
 	RepoId,
 	RepoRef,
 	RepoStatus,
+	CommitResult,
 	Result,
+	StashResult,
 	SubmoduleEntry,
 	SwitchResult,
 	UpdateCheck,
@@ -90,4 +92,16 @@ export const api = {
 		rpc.requestProxy.getUntrackedDiff({ id, path }),
 	getSubmodules: (id: RepoId): Promise<Result<SubmoduleEntry[]>> =>
 		rpc.requestProxy.getSubmodules({ id }),
+	stageFile: (id: RepoId, path: string): Promise<Result<void>> =>
+		rpc.requestProxy.stageFile({ id, path }),
+	unstageFile: (id: RepoId, path: string): Promise<Result<void>> =>
+		rpc.requestProxy.unstageFile({ id, path }),
+	commitStaged: (id: RepoId, message: string): Promise<Result<CommitResult>> =>
+		rpc.requestProxy.commitStaged({ id, message }),
+	pullRepo: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.pullRepo({ id }),
+	pushRepo: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.pushRepo({ id }),
+	stashPush: (id: RepoId, message: string): Promise<Result<StashResult>> =>
+		rpc.requestProxy.stashPush({ id, message }),
+	updateSubmodules: (id: RepoId): Promise<Result<void>> =>
+		rpc.requestProxy.updateSubmodules({ id }),
 };

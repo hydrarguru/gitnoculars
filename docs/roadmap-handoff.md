@@ -45,6 +45,12 @@ Questions to settle:
 
 If the answer to 1 is no, Phase D is dropped entirely.
 
+Decisions taken on 2026-12-11: 1 yes, 2 yes (the whitelist lives in
+`src/bun/commands.ts` with a guardrail test), 3 yes (anything beyond this tier
+stays in the terminal). Phase D shipped as 0.8.0 with extra guardrails beyond
+this plan: pull, stash, and submodule updates confirm first, and submodule
+updates refuse a dirty submodule.
+
 ## 4. Cross-cutting rules
 
 These apply to every item.

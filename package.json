@@ -1,6 +1,6 @@
 {
 	"name": "gitnoculars",
-	"version": "0.7.0",
+	"version": "0.8.0",
 	"description": "Watch many git repositories at once",
 	"dependencies": {
 		"@fontsource/familjen-grotesk": "^5.3.1",
