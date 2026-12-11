@@ -1,6 +1,6 @@
 # Gitnoculars: roadmap plan and handoff
 
-Plan for the features deferred from v1 (`TODO.md`). It extends [handoff.md](handoff.md), which still governs everything this document does not change. Section 3 lists what this plan overrides in that document. Where something is marked **verify**, check it against the repo or current Electrobun docs before relying on it.
+Plan for the features deferred from v1 (`TODO.md`). The v1 build handoff was removed after v1 shipped, so this document and `TODO.md` are the record. Section 3 lists the decisions taken before Phase D. Where something is marked **verify**, check it against the repo or current Electrobun docs before relying on it.
 
 Baseline: version 0.4.0, branch `main`.
 
@@ -33,7 +33,7 @@ Versions follow semantic versioning: each phase adds functionality, so each is a
 
 ## 3. Decisions needed from the owner before Phase D
 
-`handoff.md` says the UI "must never be able to cause data loss" (section 4) and lists the allowed git commands (section 7). Staging, commit, pull, push, and stash conflict with the command whitelist, and the submodule writes do too. Phases A to C do not.
+The v1 rules were that the UI must never be able to cause data loss and that its git command list was fixed. Staging, commit, pull, push, and stash conflict with that fixed list, and the submodule writes do too. Phases A to C do not.
 
 Recommendation: ship A to C, then decide on D. Gitnoculars is a watcher; Phase D starts turning it into a git client, with new edge cases (hooks, credentials, missing identity). Keeping to the constructive tier keeps that surface small.
 
@@ -62,7 +62,7 @@ These apply to every item.
 5. **Per-repo lock** (new, Phase B): serialize write operations and fetches per repo id; reads never wait. Without it, polling plus a write can race on the index.
 6. **Timeouts:** keep 15 s for reads and 60 s for fetch. Writes get their own constants (hooks can be slow); never unbounded.
 7. **Tests first** per `CLAUDE.md`: stub, fail on an assertion, minimum code. Unit tests for every parser and argument builder. Integration tests against temp repos with a local bare remote, using `test/helpers/temp.ts`. Run on macOS, Windows, and Linux in CI.
-8. **Platform parity:** CRLF output, non-ASCII and space-containing paths, case-insensitive duplicate check, and Windows path separators must stay covered (`handoff.md` section 6a).
+8. **Platform parity:** CRLF output, non-ASCII and space-containing paths, case-insensitive duplicate check, and Windows path separators must stay covered.
 9. After code changes: `npx oxlint --fix`, then `npx oxfmt`; before finishing `npx oxlint --deny-warnings --format=agent`.
 10. Docs: update `README.md`, `docs/electrobun-notes.md`, and `TODO.md` as each item lands; remove the TODO line when done.
 
@@ -132,7 +132,7 @@ Goal: statuses refresh without clicking. Fetching stays manual unless the owner 
 3. Optional, off by default: auto-fetch on a long interval (15 min minimum). Fetching in the background can trigger credential helpers and contend with the user's own git use, so it needs an explicit toggle stored with the other preferences (A2).
 4. Reads already use `GIT_OPTIONAL_LOCKS=0`, so polling does not contend with the owner's editor on the index lock.
 
-The v1 handoff said "no background polling"; this item overrides that rule on purpose (section 3 of this document lists it too).
+The v1 rule was "no background polling"; this item overrides it on purpose (section 3 of this document lists decisions like this one).
 
 Tests: unit test the scheduler as a pure function (given time, focus, in-flight flag, decide whether to run). No timers in tests.
 

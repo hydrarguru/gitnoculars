@@ -14,7 +14,7 @@ current docs at <https://docs.electrobun.dev>.
 
 ## Getting started (current commands)
 
-The handoff's older commands no longer match Electrobun 2.x. What works today:
+Older setup instructions no longer match Electrobun 2.x. What works today:
 
 ```
 curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh   # installs ~/.hutch/bin/hutch
