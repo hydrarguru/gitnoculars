@@ -1143,6 +1143,10 @@ describe("write operations", () => {
 		return { repo, service, id };
 	}
 
+	async function readLf(path: string): Promise<string> {
+		return (await Bun.file(path).text()).replace(/\r\n/g, "\n");
+	}
+
 	async function headOf(repo: string): Promise<string> {
 		return (await git(repo, ["rev-parse", "HEAD"])).trim();
 	}
@@ -1186,22 +1190,22 @@ describe("write operations", () => {
 		test("stages only the named file when its name looks like a glob", async () => {
 			const { repo, service, id } = await repoWithService();
 			await writeFile(join(repo, "a.ts"), "a\n");
-			await writeFile(join(repo, "*.ts"), "star\n");
+			await writeFile(join(repo, "[ab].ts"), "class\n");
 
-			const result = await service.stageFile(id, "*.ts");
+			const result = await service.stageFile(id, "[ab].ts");
 
 			expect(result).toEqual({ ok: true, value: undefined });
 			const staged = (await git(repo, ["diff", "--cached", "--name-only"])).trim();
-			expect(staged).toBe("*.ts");
+			expect(staged).toBe("[ab].ts");
 		});
 
 		test("unstages only the named file when its name looks like a glob", async () => {
 			const { repo, service, id } = await repoWithService();
 			await writeFile(join(repo, "a.ts"), "a\n");
-			await writeFile(join(repo, "*.ts"), "star\n");
-			await git(repo, ["--literal-pathspecs", "add", "--", "a.ts", "*.ts"]);
+			await writeFile(join(repo, "[ab].ts"), "class\n");
+			await git(repo, ["--literal-pathspecs", "add", "--", "a.ts", "[ab].ts"]);
 
-			const result = await service.unstageFile(id, "*.ts");
+			const result = await service.unstageFile(id, "[ab].ts");
 
 			expect(result).toEqual({ ok: true, value: undefined });
 			const staged = (await git(repo, ["diff", "--cached", "--name-only"])).trim();
@@ -1416,7 +1420,7 @@ describe("write operations", () => {
 			const result = await service.pullRepo(id);
 
 			expect(result).toEqual({ ok: true, value: undefined });
-			expect(await Bun.file(join(repo, "remote.txt")).text()).toBe("remote\n");
+			expect(await readLf(join(repo, "remote.txt"))).toBe("remote\n");
 		});
 
 		test("refuses a dirty tracked tree and changes nothing", async () => {
@@ -1548,7 +1552,7 @@ describe("write operations", () => {
 			expect((await git(repo, ["stash", "list"])).trim().split(/\r?\n/)).toHaveLength(1);
 			expect((await git(repo, ["status", "--porcelain"])).trim()).toBe("?? loose.txt");
 			expect(existsSync(join(repo, "loose.txt"))).toBe(true);
-			expect(await Bun.file(join(repo, README)).text()).toBe("hello\n");
+			expect(await readLf(join(repo, README))).toBe("hello\n");
 		});
 
 		test("refuses when only untracked files changed", async () => {
