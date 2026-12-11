@@ -3,8 +3,9 @@ import type {
 	AppEnvironment,
 	AppRPC,
 	BranchEntry,
-	CommitLog,
+	CommitGraphPage,
 	DiffMode,
+	DiffPatch,
 	DiffResult,
 	FetchAllResult,
 	FetchDone,
@@ -15,6 +16,7 @@ import type {
 	RepoRef,
 	RepoStatus,
 	Result,
+	SubmoduleEntry,
 	SwitchResult,
 	UpdateCheck,
 } from "../shared/types";
@@ -73,8 +75,10 @@ export const api = {
 	fetchAll: (): Promise<FetchAllResult> => rpc.requestProxy.fetchAll({}),
 	listBranches: (id: RepoId): Promise<Result<BranchEntry[]>> =>
 		rpc.requestProxy.listBranches({ id }),
-	listCommits: (id: RepoId, offset: number): Promise<Result<CommitLog>> =>
-		rpc.requestProxy.listCommits({ id, offset }),
+	getCommitGraph: (id: RepoId, offset: number, all: boolean): Promise<Result<CommitGraphPage>> =>
+		rpc.requestProxy.getCommitGraph({ id, offset, all }),
+	getCommitDiff: (id: RepoId, hash: string): Promise<Result<DiffPatch>> =>
+		rpc.requestProxy.getCommitDiff({ id, hash }),
 	openCommit: (id: RepoId, hash: string): Promise<Result<void>> =>
 		rpc.requestProxy.openCommit({ id, hash }),
 	openRemote: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.openRemote({ id }),
@@ -84,4 +88,6 @@ export const api = {
 		rpc.requestProxy.getDiff({ id, mode }),
 	getUntrackedDiff: (id: RepoId, path: string): Promise<Result<DiffResult>> =>
 		rpc.requestProxy.getUntrackedDiff({ id, path }),
+	getSubmodules: (id: RepoId): Promise<Result<SubmoduleEntry[]>> =>
+		rpc.requestProxy.getSubmodules({ id }),
 };

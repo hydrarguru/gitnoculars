@@ -12,9 +12,15 @@ from GitHub Releases.
 It can fetch, switch branches, and read diffs. Fetches show live progress per
 repository, and statuses refresh every minute while the window is focused. The
 header toggle can also fetch every 15 minutes for you. Untracked files open as
-an all-added diff from the changed-file list. It cannot commit, pull, push,
-merge, rebase, stash, reset, clean, stage, or discard. Nothing in the app
-destroys work.
+an all-added diff from the changed-file list.
+
+Commits render as a graph across every branch, with branch and tag chips, and
+clicking one shows its diff or opens it on the web remote. Repositories with
+submodules list them with their pinned commit and working state, and a submodule
+can be opened as its own repository.
+
+It cannot commit, pull, push, merge, rebase, stash, reset, clean, stage, discard,
+initialise, or update submodules. Nothing in the app destroys work.
 
 ## Requirements
 

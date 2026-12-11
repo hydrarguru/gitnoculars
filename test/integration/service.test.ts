@@ -3,11 +3,11 @@ import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { MAX_DIFF_BYTES, findGit } from "../../src/bun/git";
-import { COMMIT_PAGE_SIZE } from "../../src/bun/commits";
+import { GRAPH_PAGE_SIZE } from "../../src/bun/commits";
 import { GitnocularsService } from "../../src/bun/service";
 import { RepoStore } from "../../src/bun/store";
 import { normalizeTopLevel } from "../../src/shared/paths";
-import type { FetchDone, FetchProgress } from "../../src/shared/types";
+import type { FetchDone, FetchProgress, SubmoduleEntry } from "../../src/shared/types";
 import { git, makeTempDir, removeDir, writeFile } from "../helpers/temp";
 
 let root: string;
@@ -211,7 +211,7 @@ describe("getStatus", () => {
 			upstream: "origin/main",
 			ahead: 0,
 			behind: 0,
-			changes: { staged: 0, modified: 0, untracked: 0, conflicted: 0, total: 0 },
+			changes: { staged: 0, modified: 0, untracked: 0, conflicted: 0, submodules: 0, total: 0 },
 			files: [],
 		});
 		expect(result.value.lastFetch).toBeGreaterThan(0);
@@ -235,6 +235,7 @@ describe("getStatus", () => {
 			modified: 1,
 			untracked: 1,
 			conflicted: 0,
+			submodules: 0,
 			total: 3,
 		});
 		expect(result.value.files.map((file) => file.path).sort()).toEqual([
@@ -341,6 +342,135 @@ describe("getStatus", () => {
 		if (!result.ok) return;
 		expect(result.value.branch).toBe("side");
 		expect(result.value.lastFetch).toBeGreaterThan(0);
+	});
+});
+
+describe("getSubmodules", () => {
+	const SUBMODULE_PATH = "libs/my module";
+
+	async function submoduleRepo(): Promise<{
+		repo: string;
+		pinned: string;
+		service: GitnocularsService;
+		id: string;
+	}> {
+		const remote = join(root, "sub-remote.git");
+		await git(root, ["init", "-q", "--bare", remote]);
+		await git(remote, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+		const source = join(root, "sub-source");
+		await mkdir(source, { recursive: true });
+		await git(source, ["init", "-q", "-b", "main"]);
+		await writeFile(join(source, "sub.txt"), "sub\n");
+		await git(source, ["add", "sub.txt"]);
+		await git(source, ["commit", "-qm", "sub initial"]);
+		const pinned = (await git(source, ["rev-parse", "HEAD"])).trim();
+		await git(source, ["remote", "add", "origin", remote]);
+		await git(source, ["push", "-q", "origin", "main"]);
+
+		const repo = await createRepo();
+		const allow = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+		await git(repo, [...allow, remote, "aaa/early"]);
+		await git(repo, [...allow, remote, SUBMODULE_PATH]);
+		await git(repo, ["add", ".gitmodules", "aaa/early", SUBMODULE_PATH]);
+		await git(repo, ["commit", "-qm", "add submodules"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		return { repo, pinned, service, id };
+	}
+
+	function entryAt(entries: SubmoduleEntry[], path: string): SubmoduleEntry {
+		const entry = entries.find((candidate) => candidate.path === path);
+		if (!entry) throw new Error(`missing submodule entry for ${path}`);
+		return entry;
+	}
+
+	async function entriesFor(service: GitnocularsService, id: string): Promise<SubmoduleEntry[]> {
+		const result = await service.getSubmodules(id);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return [];
+		return result.value;
+	}
+
+	test("returns no entries for a repository without submodules", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getSubmodules(id);
+
+		expect(result).toEqual({ ok: true, value: [] });
+	});
+
+	test("lists initialized submodules sorted by path with pinned commits", async () => {
+		const { repo, pinned, service, id } = await submoduleRepo();
+
+		const entries = await entriesFor(service, id);
+
+		expect(entries.map((entry) => entry.path)).toEqual(["aaa/early", SUBMODULE_PATH]);
+		const entry = entryAt(entries, SUBMODULE_PATH);
+		expect(entry).toMatchObject({
+			commit: pinned,
+			initialized: true,
+			outOfSync: false,
+			modified: false,
+			untracked: false,
+		});
+		const repoPath = normalizeTopLevel(await realpath(repo));
+		expect(entry.absolutePath).toBe(join(repoPath, "libs", "my module"));
+	});
+
+	test("flags a dirty tracked file inside a submodule", async () => {
+		const { repo, service, id } = await submoduleRepo();
+		await writeFile(join(repo, SUBMODULE_PATH, "sub.txt"), "dirty\n");
+
+		const entry = entryAt(await entriesFor(service, id), SUBMODULE_PATH);
+
+		expect(entry).toMatchObject({ modified: true, untracked: false, outOfSync: false });
+	});
+
+	test("flags an untracked file inside a submodule", async () => {
+		const { repo, service, id } = await submoduleRepo();
+		await writeFile(join(repo, SUBMODULE_PATH, "loose.txt"), "loose\n");
+
+		const entry = entryAt(await entriesFor(service, id), SUBMODULE_PATH);
+
+		expect(entry).toMatchObject({ modified: false, untracked: true, outOfSync: false });
+	});
+
+	test("flags an out-of-sync submodule but keeps the pinned index commit", async () => {
+		const { repo, pinned, service, id } = await submoduleRepo();
+		const submodule = join(repo, SUBMODULE_PATH);
+		await git(submodule, ["switch", "-q", "-c", "moved"]);
+		await writeFile(join(submodule, "moved.txt"), "moved\n");
+		await git(submodule, ["add", "moved.txt"]);
+		await git(submodule, ["commit", "-qm", "moved"]);
+
+		const entry = entryAt(await entriesFor(service, id), SUBMODULE_PATH);
+
+		expect(entry).toMatchObject({ commit: pinned, initialized: true, outOfSync: true });
+	});
+
+	test("reports a deinitialized submodule without porcelain flags", async () => {
+		const { repo, pinned, service, id } = await submoduleRepo();
+		await git(repo, [
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"deinit",
+			"-f",
+			SUBMODULE_PATH,
+		]);
+
+		const entry = entryAt(await entriesFor(service, id), SUBMODULE_PATH);
+
+		expect(entry).toMatchObject({
+			commit: pinned,
+			initialized: false,
+			outOfSync: false,
+			modified: false,
+			untracked: false,
+		});
 	});
 });
 
@@ -562,93 +692,168 @@ describe("listBranches and switchBranch", () => {
 	});
 });
 
-describe("listCommits", () => {
-	test("lists the selected branch newest first", async () => {
-		const repo = await createRepo();
-		await writeFile(join(repo, "next.txt"), "next\n");
-		await git(repo, ["add", "."]);
-		await git(repo, ["commit", "-qm", "second change"]);
-		const service = await makeService();
-		const id = await addRepo(service, repo);
-
-		const result = await service.listCommits(id);
-
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		expect(result.value.commits.map((commit) => commit.subject)).toEqual([
-			"second change",
-			"initial",
-		]);
-		expect(result.value.commits[0]?.hash).toHaveLength(40);
-		expect(result.value.commits[0]?.shortHash).toHaveLength(7);
-		expect(result.value.commits[0]?.author).toBe("Test");
-		expect(result.value.commits[0]?.committedAt).toBeGreaterThan(0);
-		expect(result.value.hasMore).toBe(false);
-	});
-
-	test("follows the branch that is currently selected", async () => {
+describe("getCommitGraph", () => {
+	async function repoWithMerge() {
 		const repo = await createRepo();
 		await git(repo, ["switch", "-q", "-c", "side"]);
 		await writeFile(join(repo, "side.txt"), "side\n");
 		await git(repo, ["add", "."]);
 		await git(repo, ["commit", "-qm", "side work"]);
+		await git(repo, ["switch", "-q", "main"]);
+		await writeFile(join(repo, "main.txt"), "main\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "main work"]);
+		await git(repo, ["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
 		const service = await makeService();
 		const id = await addRepo(service, repo);
+		return { service, id };
+	}
 
-		const onSide = await service.listCommits(id);
-		expect(onSide.ok).toBe(true);
-		if (onSide.ok) {
-			expect(onSide.value.commits.map((commit) => commit.subject)).toEqual([
-				"side work",
-				"initial",
-			]);
-		}
+	test("shows a merge commit with two parents", async () => {
+		const { service, id } = await repoWithMerge();
 
-		const switched = await service.switchBranch(id, "main");
-		expect(switched.ok).toBe(true);
-
-		const onMain = await service.listCommits(id);
-		expect(onMain.ok).toBe(true);
-		if (!onMain.ok) return;
-		expect(onMain.value.commits.map((commit) => commit.subject)).toEqual(["initial"]);
-	});
-
-	test("returns an empty list for a repository without commits", async () => {
-		const repo = join(root, "empty");
-		await mkdir(repo, { recursive: true });
-		await git(repo, ["init", "-q", "-b", "main"]);
-		const service = await makeService();
-		const id = await addRepo(service, repo);
-
-		const result = await service.listCommits(id);
+		const result = await service.getCommitGraph(id);
 
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
-		expect(result.value).toEqual({ commits: [], hasMore: false });
+		const merge = result.value.commits.find((commit) => commit.subject === "merge side");
+		expect(merge?.parents).toHaveLength(2);
 	});
 
-	test("pages older commits", async () => {
+	test("excludes an unmerged branch unless all is requested", async () => {
 		const repo = await createRepo();
-		for (let index = 1; index <= COMMIT_PAGE_SIZE; index += 1) {
+		await git(repo, ["switch", "-q", "-c", "side"]);
+		await writeFile(join(repo, "side.txt"), "side\n");
+		await git(repo, ["add", "."]);
+		await git(repo, ["commit", "-qm", "side work"]);
+		await git(repo, ["switch", "-q", "main"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const current = await service.getCommitGraph(id, 0, false);
+		const all = await service.getCommitGraph(id, 0, true);
+
+		expect(current.ok).toBe(true);
+		if (!current.ok) return;
+		expect(current.value.commits.map((commit) => commit.subject)).toEqual(["initial"]);
+
+		expect(all.ok).toBe(true);
+		if (!all.ok) return;
+		expect(all.value.commits.map((commit) => commit.subject)).toContain("side work");
+	});
+
+	test("pages history without duplicates", async () => {
+		const repo = await createRepo();
+		for (let index = 1; index <= GRAPH_PAGE_SIZE; index += 1) {
 			await git(repo, ["commit", "-q", "--allow-empty", "-m", `commit ${index}`]);
 		}
 		const service = await makeService();
 		const id = await addRepo(service, repo);
 
-		const first = await service.listCommits(id);
+		const first = await service.getCommitGraph(id);
+		const second = await service.getCommitGraph(id, GRAPH_PAGE_SIZE);
 
 		expect(first.ok).toBe(true);
 		if (!first.ok) return;
-		expect(first.value.commits).toHaveLength(COMMIT_PAGE_SIZE);
+		expect(first.value.commits).toHaveLength(GRAPH_PAGE_SIZE);
 		expect(first.value.hasMore).toBe(true);
-
-		const second = await service.listCommits(id, COMMIT_PAGE_SIZE);
 
 		expect(second.ok).toBe(true);
 		if (!second.ok) return;
 		expect(second.value.commits).toHaveLength(1);
 		expect(second.value.commits[0]?.subject).toBe("initial");
 		expect(second.value.hasMore).toBe(false);
+
+		const firstHashes = new Set(first.value.commits.map((commit) => commit.hash));
+		expect(second.value.commits.some((commit) => firstHashes.has(commit.hash))).toBe(false);
+	});
+
+	test("shows a tag and HEAD decoration in refs", async () => {
+		const repo = await createRepo();
+		await git(repo, ["tag", "v1"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitGraph(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const refs = result.value.commits[0]?.refs ?? [];
+		expect(refs).toContain("HEAD -> main");
+		expect(refs).toContain("tag: v1");
+	});
+
+	test("returns an empty page for a repository without commits", async () => {
+		const repo = join(root, "empty");
+		await mkdir(repo, { recursive: true });
+		await git(repo, ["init", "-q", "-b", "main"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitGraph(id);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value).toEqual({ commits: [], hasMore: false });
+	});
+});
+
+describe("getCommitDiff", () => {
+	test("shows the patch of a commit", async () => {
+		const repo = await createRepo();
+		const hash = (await git(repo, ["rev-parse", "HEAD"])).trim();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitDiff(id, hash);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.patch).toContain("readme.txt");
+		expect(result.value.patch).toContain("+hello");
+		expect(result.value.truncated).toBe(false);
+	});
+
+	test("refuses a value that is not a commit hash", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitDiff(id, "nope");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("invalid_commit");
+	});
+
+	test("refuses a well-formed hash that does not exist", async () => {
+		const repo = await createRepo();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitDiff(id, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.error.code).toBe("diff_failed");
+	});
+
+	test("flags an oversized commit diff as truncated", async () => {
+		const repo = await createRepo();
+		const giant = Array.from({ length: 30_000 }, (_, index) => `line ${index} ${"x".repeat(80)}`);
+		await writeFile(join(repo, "giant.txt"), giant.join("\n"));
+		await git(repo, ["add", "giant.txt"]);
+		await git(repo, ["commit", "-qm", "giant"]);
+		const hash = (await git(repo, ["rev-parse", "HEAD"])).trim();
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		const result = await service.getCommitDiff(id, hash);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.truncated).toBe(true);
+		expect(Buffer.byteLength(result.value.patch, "utf8")).toBeLessThanOrEqual(MAX_DIFF_BYTES);
 	});
 });
 

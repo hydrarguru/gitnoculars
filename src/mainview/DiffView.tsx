@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import { ColorSchemeType } from "diff2html/lib/types";
 import { html as renderDiffHtml } from "diff2html";
 import "diff2html/bundles/css/diff2html.min.css";
-import type { DiffResult } from "../shared/types";
+import type { DiffPatch } from "../shared/types";
 import { Spinner } from "./StatusBadge";
 
 export interface DiffState {
 	loading: boolean;
-	result?: DiffResult;
+	result?: DiffPatch;
 	error?: string;
 }
 

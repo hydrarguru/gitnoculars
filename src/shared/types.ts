@@ -58,12 +58,19 @@ export interface UpdateCheck {
 
 export type ChangeKind = "tracked" | "untracked" | "conflicted";
 
+export interface SubmoduleFlags {
+	commitChanged: boolean;
+	modified: boolean;
+	untracked: boolean;
+}
+
 export interface ChangedFile {
 	path: string;
 	origPath?: string;
 	kind: ChangeKind;
 	indexStatus: string;
 	workingStatus: string;
+	submodule?: SubmoduleFlags;
 }
 
 export interface ChangeSummary {
@@ -71,7 +78,18 @@ export interface ChangeSummary {
 	modified: number;
 	untracked: number;
 	conflicted: number;
+	submodules: number;
 	total: number;
+}
+
+export interface SubmoduleEntry {
+	path: string;
+	absolutePath: string;
+	commit: string;
+	initialized: boolean;
+	outOfSync: boolean;
+	modified: boolean;
+	untracked: boolean;
 }
 
 export interface RepoStatus {
@@ -94,25 +112,30 @@ export interface BranchEntry {
 	head: string;
 }
 
-export interface CommitEntry {
+export interface CommitNode {
 	hash: string;
 	shortHash: string;
+	parents: string[];
 	subject: string;
 	author: string;
 	committedAt: number;
+	refs: string[];
 }
 
-export interface CommitLog {
-	commits: CommitEntry[];
+export interface CommitGraphPage {
+	commits: CommitNode[];
 	hasMore: boolean;
 }
 
 export type DiffMode = "working" | "staged" | "incoming" | "outgoing";
 
-export interface DiffResult {
-	mode: DiffMode;
+export interface DiffPatch {
 	patch: string;
 	truncated: boolean;
+}
+
+export interface DiffResult extends DiffPatch {
+	mode: DiffMode;
 }
 
 export interface FetchOutcome {
@@ -163,9 +186,17 @@ export interface AppRPC {
 			fetchRepo: { params: { id: RepoId }; response: Result<void> };
 			fetchAll: { params: {}; response: FetchAllResult };
 			listBranches: { params: { id: RepoId }; response: Result<BranchEntry[]> };
-			listCommits: {
-				params: { id: RepoId; offset: number };
-				response: Result<CommitLog>;
+			getCommitGraph: {
+				params: { id: RepoId; offset: number; all: boolean };
+				response: Result<CommitGraphPage>;
+			};
+			getCommitDiff: {
+				params: { id: RepoId; hash: string };
+				response: Result<DiffPatch>;
+			};
+			getSubmodules: {
+				params: { id: RepoId };
+				response: Result<SubmoduleEntry[]>;
 			};
 			openCommit: {
 				params: { id: RepoId; hash: string };

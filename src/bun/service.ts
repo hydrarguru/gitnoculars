@@ -1,13 +1,14 @@
 import { stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { trackedChangeCount } from "../shared/changes";
 import { mapWithConcurrency } from "../shared/concurrency";
 import { fail, normalizeTopLevel, repoName } from "../shared/paths";
 import type {
 	AppFailure,
 	BranchEntry,
-	CommitLog,
+	CommitGraphPage,
 	DiffMode,
+	DiffPatch,
 	DiffResult,
 	FetchAllResult,
 	FetchDone,
@@ -17,9 +18,11 @@ import type {
 	RepoRef,
 	RepoStatus,
 	Result,
+	SubmoduleEntry,
+	SubmoduleFlags,
 	SwitchResult,
 } from "../shared/types";
-import { COMMIT_PAGE_SIZE, commitLogArgs, parseLog } from "./commits";
+import { GRAPH_PAGE_SIZE, commitGraphArgs, parseGraphLog } from "./commits";
 import { commitWebUrl, remoteWebUrl } from "./remote";
 import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
 import { parseProgressLine } from "./fetchProgress";
@@ -33,6 +36,7 @@ import {
 } from "./git";
 import { localNameFor, parseForEachRef, selectBranches, switchArgs } from "./branches";
 import { fetchHeadMtimeMs, parseStatus } from "./status";
+import { parseSubmoduleStatus, submoduleStatusArgs } from "./submodules";
 import type { RepoStore, StoredRepo } from "./store";
 import { findUntrackedEntry, untrackedDiff } from "./untracked";
 
@@ -204,6 +208,51 @@ export class GitnocularsService {
 		return { ok: true, value: { ...parseStatus(output.stdout), lastFetch } };
 	}
 
+	async getSubmodules(id: RepoId): Promise<Result<SubmoduleEntry[]>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		const { repo, runner } = resolved.value;
+
+		const output = await runner.run(submoduleStatusArgs(), {
+			cwd: repo.path,
+			timeoutMs: READ_TIMEOUT_MS,
+			readOnly: true,
+		});
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`git submodule status timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
+		}
+
+		const status = await this.getStatus(id);
+		if (!status.ok) return status;
+
+		const flagsByPath = new Map<string, SubmoduleFlags>();
+		for (const file of status.value.files) {
+			if (file.submodule) flagsByPath.set(file.path, file.submodule);
+		}
+
+		const entries: SubmoduleEntry[] = parseSubmoduleStatus(output.stdout).map((entry) => {
+			const flags = flagsByPath.get(entry.path);
+			return {
+				path: entry.path,
+				absolutePath: resolve(repo.path, entry.path),
+				commit: entry.commit,
+				initialized: entry.initialized,
+				outOfSync: entry.outOfSync || flags?.commitChanged === true,
+				modified: flags?.modified === true,
+				untracked: flags?.untracked === true,
+			};
+		});
+		entries.sort((left, right) => left.path.localeCompare(right.path));
+
+		return { ok: true, value: entries };
+	}
+
 	async fetchRepo(id: RepoId): Promise<Result<void>> {
 		return this.withRepoLock(id, async () => {
 			const result = await this.runFetch(id);
@@ -311,7 +360,7 @@ export class GitnocularsService {
 		return url.length > 0 ? url : null;
 	}
 
-	async listCommits(id: RepoId, offset = 0): Promise<Result<CommitLog>> {
+	async getCommitGraph(id: RepoId, offset = 0, all = true): Promise<Result<CommitGraphPage>> {
 		const resolved = await this.resolveRepo(id);
 		if (!resolved.ok) return resolved;
 		const { repo, runner } = resolved.value;
@@ -329,7 +378,7 @@ export class GitnocularsService {
 		}
 
 		const skip = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
-		const output = await runner.run(commitLogArgs(skip), {
+		const output = await runner.run(commitGraphArgs(skip, all), {
 			cwd: repo.path,
 			timeoutMs: READ_TIMEOUT_MS,
 			readOnly: true,
@@ -344,13 +393,49 @@ export class GitnocularsService {
 			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "status_failed") };
 		}
 
-		const commits = parseLog(output.stdout);
-		const hasMore = commits.length > COMMIT_PAGE_SIZE;
+		const commits = parseGraphLog(output.stdout);
+		const hasMore = commits.length > GRAPH_PAGE_SIZE;
 		return {
 			ok: true,
 			value: {
-				commits: hasMore ? commits.slice(0, COMMIT_PAGE_SIZE) : commits,
+				commits: hasMore ? commits.slice(0, GRAPH_PAGE_SIZE) : commits,
 				hasMore,
+			},
+		};
+	}
+
+	async getCommitDiff(id: RepoId, hash: string): Promise<Result<DiffPatch>> {
+		const resolved = await this.resolveRepo(id);
+		if (!resolved.ok) return resolved;
+		if (!/^[0-9a-f]{7,64}$/i.test(hash)) {
+			return fail("invalid_commit", `"${hash}" is not a commit hash.`);
+		}
+
+		const { repo, runner } = resolved.value;
+		const output = await runner.run(
+			["show", "--no-color", "--no-ext-diff", "--format=", hash, "--"],
+			{
+				cwd: repo.path,
+				timeoutMs: READ_TIMEOUT_MS,
+				readOnly: true,
+				maxStdout: MAX_DIFF_BYTES,
+			},
+		);
+		if (output.timedOut) {
+			return fail(
+				"timeout",
+				`git show timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
+			);
+		}
+		if (output.exitCode !== 0 && !output.truncated) {
+			return { ok: false, error: classifyGitFailure(output.stderr, repo.path, "diff_failed") };
+		}
+
+		return {
+			ok: true,
+			value: {
+				patch: output.truncated ? trimToLastLine(output.stdout) : output.stdout,
+				truncated: output.truncated,
 			},
 		};
 	}

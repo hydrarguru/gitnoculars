@@ -145,7 +145,7 @@ function App() {
 			</CenteredPanel>
 		);
 	} else if (selectedRepo !== null) {
-		content = <RepoDetail repo={selectedRepo} onBack={backToOverview} />;
+		content = <RepoDetail repo={selectedRepo} onBack={backToOverview} onOpenRepo={openRepo} />;
 	} else {
 		content = (
 			<Overview
