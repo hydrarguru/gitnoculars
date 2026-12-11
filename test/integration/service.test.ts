@@ -602,6 +602,44 @@ exec '${info.path}' "$@"
 	});
 });
 
+describe("switchBranch and fetchRepo audit", () => {
+	test("records a switch and a fetch in the audit log", async () => {
+		const repo = await createRepo();
+		await attachRemote(repo);
+		await git(repo, ["branch", "other"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+
+		expect((await service.switchBranch(id, "other")).ok).toBe(true);
+		expect((await service.fetchRepo(id)).ok).toBe(true);
+
+		const lines = (await Bun.file(auditFile).text()).trim().split("\n");
+		const entries = lines.map((line) => JSON.parse(line) as AuditEntry);
+		expect(entries.map((entry) => [entry.operation, entry.ok])).toEqual([
+			["switch", true],
+			["fetch", true],
+		]);
+	});
+
+	test("serializes a switch behind a running write on the same repository", async () => {
+		const repo = await createRepo();
+		await git(repo, ["branch", "other"]);
+		const service = await makeService();
+		const id = await addRepo(service, repo);
+		await writeFile(join(repo, "wip.txt"), "wip\n");
+
+		const [staged, switched] = await Promise.all([
+			service.stageFile(id, "wip.txt"),
+			service.switchBranch(id, "other"),
+		]);
+
+		expect(staged.ok).toBe(true);
+		expect(switched.ok).toBe(false);
+		if (switched.ok) return;
+		expect(switched.error.code).toBe("dirty_tree");
+	});
+});
+
 describe("listBranches and switchBranch", () => {
 	async function repoWithRemoteBranch() {
 		const repo = await createRepo();
@@ -1145,6 +1183,31 @@ describe("write operations", () => {
 			expect(status.value.changes.staged).toBe(1);
 		});
 
+		test("stages only the named file when its name looks like a glob", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "a.ts"), "a\n");
+			await writeFile(join(repo, "*.ts"), "star\n");
+
+			const result = await service.stageFile(id, "*.ts");
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			const staged = (await git(repo, ["diff", "--cached", "--name-only"])).trim();
+			expect(staged).toBe("*.ts");
+		});
+
+		test("unstages only the named file when its name looks like a glob", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, "a.ts"), "a\n");
+			await writeFile(join(repo, "*.ts"), "star\n");
+			await git(repo, ["--literal-pathspecs", "add", "--", "a.ts", "*.ts"]);
+
+			const result = await service.unstageFile(id, "*.ts");
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			const staged = (await git(repo, ["diff", "--cached", "--name-only"])).trim();
+			expect(staged).toBe("a.ts");
+		});
+
 		test("refuses a path that is not in the status list", async () => {
 			const { service, id } = await repoWithService();
 
@@ -1455,7 +1518,7 @@ describe("write operations", () => {
 				cwd: repo,
 				stdout: "pipe",
 				stderr: "pipe",
-				env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+				env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
 			});
 			const stderr = await new Response(probe.stderr).text();
 			await probe.exited;
@@ -1642,7 +1705,7 @@ describe("write operations", () => {
 			expect(entries[0]).toMatchObject({
 				repo: normalizeTopLevel(await realpath(repo)),
 				operation: "stage",
-				args: ["add", "--", "note.txt"],
+				args: ["--literal-pathspecs", "add", "--", "note.txt"],
 				ok: true,
 			});
 			expect(typeof entries[0]?.at).toBe("string");

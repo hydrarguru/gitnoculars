@@ -1,15 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import type { BranchEntry } from "../../src/shared/types";
 import {
 	commitArgs,
+	fetchArgs,
 	pullArgs,
 	pushArgs,
 	stageArgs,
 	stashPushArgs,
 	submoduleUpdateArgs,
+	switchArgs,
 	unstageArgs,
 	WRITE_TIMEOUTS,
 	type WriteOperation,
 } from "../../src/bun/commands";
+
+function branch(name: string, kind: BranchEntry["kind"]): BranchEntry {
+	return { name, kind, current: false, upstream: null, head: "c4eeea8" };
+}
+
+const LITERAL = ["--literal-pathspecs"];
 
 const FORBIDDEN_FLAGS = [
 	"--force",
@@ -45,15 +54,21 @@ function optionArgs(args: string[]): string[] {
 
 describe("argument builders", () => {
 	test("stages a path behind the -- separator", () => {
-		expect(stageArgs("src/index.ts")).toEqual(["add", "--", "src/index.ts"]);
-		expect(stageArgs("-n")).toEqual(["add", "--", "-n"]);
-		expect(stageArgs("--force")).toEqual(["add", "--", "--force"]);
-		expect(stageArgs("dir with spaces")).toEqual(["add", "--", "dir with spaces"]);
+		expect(stageArgs("src/index.ts")).toEqual([...LITERAL, "add", "--", "src/index.ts"]);
+		expect(stageArgs("-n")).toEqual([...LITERAL, "add", "--", "-n"]);
+		expect(stageArgs("--force")).toEqual([...LITERAL, "add", "--", "--force"]);
+		expect(stageArgs("dir with spaces")).toEqual([...LITERAL, "add", "--", "dir with spaces"]);
 	});
 
 	test("unstages a path behind the -- separator", () => {
-		expect(unstageArgs("src/index.ts")).toEqual(["restore", "--staged", "--", "src/index.ts"]);
-		expect(unstageArgs("--force")).toEqual(["restore", "--staged", "--", "--force"]);
+		expect(unstageArgs("src/index.ts")).toEqual([
+			...LITERAL,
+			"restore",
+			"--staged",
+			"--",
+			"src/index.ts",
+		]);
+		expect(unstageArgs("--force")).toEqual([...LITERAL, "restore", "--staged", "--", "--force"]);
 	});
 
 	test("commits with the message as one argument", () => {
@@ -72,6 +87,16 @@ describe("argument builders", () => {
 		expect(stashPushArgs("wip: notes")).toEqual(["stash", "push", "-m", "wip: notes"]);
 	});
 
+	test("fetches with prune and progress, and switches behind a separator", () => {
+		expect(fetchArgs()).toEqual(["fetch", "--prune", "--progress"]);
+		expect(switchArgs(branch("-x", "local"))).toEqual(["switch", "--", "-x"]);
+		expect(switchArgs(branch("origin/team/x", "remote"))).toEqual([
+			"switch",
+			"--track",
+			"origin/team/x",
+		]);
+	});
+
 	test("initializes submodules", () => {
 		expect(submoduleUpdateArgs()).toEqual(["submodule", "update", "--init"]);
 	});
@@ -86,6 +111,8 @@ describe("write timeouts", () => {
 		"push",
 		"stash",
 		"update-submodules",
+		"switch",
+		"fetch",
 	];
 
 	test("covers every operation with a finite, positive timeout", () => {
@@ -104,6 +131,8 @@ describe("write timeouts", () => {
 		expect(WRITE_TIMEOUTS.pull).toBe(120_000);
 		expect(WRITE_TIMEOUTS.push).toBe(120_000);
 		expect(WRITE_TIMEOUTS["update-submodules"]).toBe(120_000);
+		expect(WRITE_TIMEOUTS.switch).toBe(30_000);
+		expect(WRITE_TIMEOUTS.fetch).toBe(60_000);
 	});
 });
 
@@ -118,6 +147,9 @@ describe("guardrail invariant", () => {
 		() => stashPushArgs("; rm -rf /"),
 		() => stashPushArgs("--all"),
 		() => submoduleUpdateArgs(),
+		() => fetchArgs(),
+		() => switchArgs(branch("--orphan", "local")),
+		() => switchArgs(branch("--orphan", "remote")),
 	];
 
 	test("no hostile input becomes a git flag", () => {

@@ -1,3 +1,5 @@
+import type { BranchEntry } from "../shared/types";
+
 export type WriteOperation =
 	| "stage"
 	| "unstage"
@@ -5,7 +7,9 @@ export type WriteOperation =
 	| "pull"
 	| "push"
 	| "stash"
-	| "update-submodules";
+	| "update-submodules"
+	| "switch"
+	| "fetch";
 
 export const WRITE_TIMEOUTS: Record<WriteOperation, number> = {
 	stage: 30_000,
@@ -15,14 +19,18 @@ export const WRITE_TIMEOUTS: Record<WriteOperation, number> = {
 	push: 120_000,
 	stash: 30_000,
 	"update-submodules": 120_000,
+	switch: 30_000,
+	fetch: 60_000,
 };
 
+const LITERAL_PATHSPECS = ["--literal-pathspecs"];
+
 export function stageArgs(path: string): string[] {
-	return ["add", "--", path];
+	return [...LITERAL_PATHSPECS, "add", "--", path];
 }
 
 export function unstageArgs(path: string): string[] {
-	return ["restore", "--staged", "--", path];
+	return [...LITERAL_PATHSPECS, "restore", "--staged", "--", path];
 }
 
 export function commitArgs(message: string): string[] {
@@ -43,4 +51,14 @@ export function stashPushArgs(message: string): string[] {
 
 export function submoduleUpdateArgs(): string[] {
 	return ["submodule", "update", "--init"];
+}
+
+export function fetchArgs(): string[] {
+	return ["fetch", "--prune", "--progress"];
+}
+
+export function switchArgs(branch: BranchEntry): string[] {
+	return branch.kind === "remote"
+		? ["switch", "--track", branch.name]
+		: ["switch", "--", branch.name];
 }

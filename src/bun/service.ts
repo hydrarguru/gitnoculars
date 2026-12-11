@@ -29,11 +29,13 @@ import { AuditLog } from "./audit";
 import {
 	WRITE_TIMEOUTS,
 	commitArgs,
+	fetchArgs,
 	pullArgs,
 	pushArgs,
 	stageArgs,
 	stashPushArgs,
 	submoduleUpdateArgs,
+	switchArgs,
 	unstageArgs,
 	type WriteOperation,
 } from "./commands";
@@ -41,7 +43,6 @@ import { commitWebUrl, remoteWebUrl } from "./remote";
 import { diffArgs, isDiffMode, trimToLastLine } from "./diff";
 import { parseProgressLine } from "./fetchProgress";
 import {
-	FETCH_TIMEOUT_MS,
 	MAX_DIFF_BYTES,
 	READ_TIMEOUT_MS,
 	createGitRunner,
@@ -49,7 +50,7 @@ import {
 	type GitRunOutput,
 	type GitRunner,
 } from "./git";
-import { localNameFor, parseForEachRef, selectBranches, switchArgs } from "./branches";
+import { localNameFor, parseForEachRef, selectBranches } from "./branches";
 import { fetchHeadMtimeMs, parseStatus } from "./status";
 import { parseSubmoduleStatus, submoduleStatusArgs } from "./submodules";
 import type { RepoStore, StoredRepo } from "./store";
@@ -200,12 +201,12 @@ export class GitnocularsService {
 		runner: GitRunner,
 		operation: WriteOperation,
 		args: string[],
+		onStderrLine?: (line: string) => void,
 	): Promise<GitRunOutput> {
-		const output = await runner.run(args, {
-			cwd: repo.path,
-			timeoutMs: WRITE_TIMEOUTS[operation],
-			readOnly: false,
-		});
+		const options = { cwd: repo.path, timeoutMs: WRITE_TIMEOUTS[operation], readOnly: false };
+		const output = onStderrLine
+			? await runner.runStreaming(args, options, onStderrLine)
+			: await runner.run(args, options);
 		await this.recordWrite(repo, operation, args, output.exitCode === 0 && !output.timedOut);
 		return output;
 	}
@@ -399,17 +400,12 @@ export class GitnocularsService {
 			notifier.progress({ id, phase: parsed.phase, percent: parsed.percent });
 		};
 
-		const output = await runner.runStreaming(
-			["fetch", "--prune", "--progress"],
-			{
-				cwd: repo.path,
-				timeoutMs: FETCH_TIMEOUT_MS,
-				readOnly: false,
-			},
-			onLine,
-		);
+		const output = await this.runWrite(repo, runner, "fetch", fetchArgs(), onLine);
 		if (output.timedOut) {
-			return fail("timeout", `Fetching ${repo.path} timed out after ${FETCH_TIMEOUT_MS / 1000} s.`);
+			return fail(
+				"timeout",
+				`Fetching ${repo.path} timed out after ${WRITE_TIMEOUTS.fetch / 1000} s.`,
+			);
 		}
 		if (output.exitCode !== 0) {
 			const specific = classifyGitFailure(output.stderr, repo.path, "fetch_failed");
@@ -589,57 +585,51 @@ export class GitnocularsService {
 	}
 
 	async switchBranch(id: RepoId, branch: string): Promise<Result<SwitchResult>> {
-		const resolved = await this.resolveRepo(id);
-		if (!resolved.ok) return resolved;
-		const { repo, runner } = resolved.value;
+		return this.withWrite(id, async (repo, runner) => {
+			const listed = await this.listBranches(id);
+			if (!listed.ok) return listed;
 
-		const listed = await this.listBranches(id);
-		if (!listed.ok) return listed;
+			const target = listed.value.find((entry) => entry.name === branch);
+			if (!target) {
+				return fail(
+					"unknown_branch",
+					`"${branch}" is not a branch of this repository. Refresh the branch list and try again.`,
+				);
+			}
 
-		const target = listed.value.find((entry) => entry.name === branch);
-		if (!target) {
-			return fail(
-				"unknown_branch",
-				`"${branch}" is not a branch of this repository. Refresh the branch list and try again.`,
-			);
-		}
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			const trackedChanges = trackedChangeCount(status.value.changes);
+			if (trackedChanges > 0) {
+				return fail(
+					"dirty_tree",
+					`Cannot switch branches: ${trackedChanges} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
+				);
+			}
 
-		const status = await this.getStatus(id);
-		if (!status.ok) return status;
-		const trackedChanges = trackedChangeCount(status.value.changes);
-		if (trackedChanges > 0) {
-			return fail(
-				"dirty_tree",
-				`Cannot switch branches: ${trackedChanges} file(s) have uncommitted tracked changes in ${repo.path}. Commit or stash them in your terminal first.`,
-			);
-		}
+			const output = await this.runWrite(repo, runner, "switch", switchArgs(target));
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Switching branches timed out after ${WRITE_TIMEOUTS.switch / 1000} s for ${repo.path}.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				const specific = classifyGitFailure(output.stderr, repo.path, "switch_failed");
+				return {
+					ok: false,
+					error:
+						specific.code === "switch_failed"
+							? {
+									code: "switch_failed",
+									message: `Git could not switch branches: ${firstLine(output.stderr) || "unknown error"}`,
+								}
+							: specific,
+				};
+			}
 
-		const output = await runner.run(switchArgs(target), {
-			cwd: repo.path,
-			timeoutMs: READ_TIMEOUT_MS,
-			readOnly: false,
+			return { ok: true, value: { branch: localNameFor(target) } };
 		});
-		if (output.timedOut) {
-			return fail(
-				"timeout",
-				`Switching branches timed out after ${READ_TIMEOUT_MS / 1000} s for ${repo.path}.`,
-			);
-		}
-		if (output.exitCode !== 0) {
-			const specific = classifyGitFailure(output.stderr, repo.path, "switch_failed");
-			return {
-				ok: false,
-				error:
-					specific.code === "switch_failed"
-						? {
-								code: "switch_failed",
-								message: `Git could not switch branches: ${firstLine(output.stderr) || "unknown error"}`,
-							}
-						: specific,
-			};
-		}
-
-		return { ok: true, value: { branch: localNameFor(target) } };
 	}
 
 	async getDiff(id: RepoId, mode: DiffMode): Promise<Result<DiffResult>> {

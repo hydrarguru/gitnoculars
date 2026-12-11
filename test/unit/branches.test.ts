@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BranchEntry } from "../../src/shared/types";
-import {
-	type RawRefRow,
-	parseForEachRef,
-	selectBranches,
-	switchArgs,
-} from "../../src/bun/branches";
+import { type RawRefRow, parseForEachRef, selectBranches } from "../../src/bun/branches";
 
 const FIELDS = "\0";
 
@@ -53,29 +47,5 @@ describe("selectBranches", () => {
 	test("drops symbolic remote refs such as origin/HEAD", () => {
 		const branches = selectBranches(rows);
 		expect(branches.some((branch) => branch.name === "origin/HEAD")).toBe(false);
-	});
-});
-
-describe("switchArgs", () => {
-	test("switches to a local branch with an argument separator", () => {
-		const branch: BranchEntry = {
-			name: "main",
-			kind: "local",
-			current: false,
-			upstream: "origin/main",
-			head: "c4eeea8",
-		};
-		expect(switchArgs(branch)).toEqual(["switch", "--", "main"]);
-	});
-
-	test("creates a tracking branch from a remote-only branch", () => {
-		const branch: BranchEntry = {
-			name: "origin/team/x",
-			kind: "remote",
-			current: false,
-			upstream: null,
-			head: "2222222",
-		};
-		expect(switchArgs(branch)).toEqual(["switch", "--track", "origin/team/x"]);
 	});
 });
