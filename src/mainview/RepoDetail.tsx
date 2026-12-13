@@ -13,6 +13,7 @@ import type {
 import { api } from "./api";
 import { CommitGraph } from "./CommitGraph";
 import { ConfirmButton } from "./ConfirmButton";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffView, type DiffState } from "./DiffView";
 import {
 	aheadBehindLabel,
@@ -98,6 +99,7 @@ export function RepoDetail({
 	const [commitMessage, setCommitMessage] = useState("");
 	const [committing, setCommitting] = useState(false);
 	const [pulling, setPulling] = useState(false);
+	const [pullDialogOpen, setPullDialogOpen] = useState(false);
 	const [pushing, setPushing] = useState(false);
 	const [stashing, setStashing] = useState(false);
 	const [updatingSubmodules, setUpdatingSubmodules] = useState(false);
@@ -427,6 +429,7 @@ export function RepoDetail({
 	}
 
 	async function handlePull() {
+		setPullDialogOpen(false);
 		if (pullRefusal !== null) return;
 
 		beginAction();
@@ -681,14 +684,16 @@ export function RepoDetail({
 								<Icon name="refresh" />
 								Refresh
 							</button>
-							<ConfirmButton
-								label={pulling ? "Pulling…" : "Pull"}
-								confirmLabel={pullConfirmLabel}
-								icon="download"
-								title={pullRefusal ?? pullConfirmLabel}
+							<button
+								type="button"
+								className={SECONDARY_BUTTON}
 								disabled={pullRefusal !== null}
-								onConfirm={() => void handlePull()}
-							/>
+								title={pullRefusal ?? pullConfirmLabel}
+								onClick={() => setPullDialogOpen(true)}
+							>
+								<Icon name="download" />
+								{pulling ? "Pulling…" : "Pull"}
+							</button>
 							<button
 								type="button"
 								className={SECONDARY_BUTTON}
@@ -1204,6 +1209,16 @@ export function RepoDetail({
 					)}
 				</div>
 			</main>
+
+			<ConfirmDialog
+				open={pullDialogOpen}
+				title={pullConfirmLabel}
+				confirmLabel="Pull"
+				onConfirm={() => void handlePull()}
+				onCancel={() => setPullDialogOpen(false)}
+			>
+				Fast-forwards your current branch from {pullTarget}. Nothing is merged or rewritten.
+			</ConfirmDialog>
 		</div>
 	);
 }
