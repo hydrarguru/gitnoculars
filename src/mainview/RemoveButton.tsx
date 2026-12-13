@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "./Icon";
+import { useSettings } from "./settings";
 import {
 	DANGER_BUTTON,
 	DANGER_CONFIRM_BUTTON,
@@ -20,6 +21,7 @@ export function RemoveButton({
 	onConfirm: () => void;
 }) {
 	const [confirming, setConfirming] = useState(false);
+	const iconOnly = useSettings().buttonStyle === "icon";
 
 	function cancelOnEscape(event: KeyboardEvent<HTMLSpanElement>) {
 		if (event.key === "Escape") {
@@ -41,7 +43,7 @@ export function RemoveButton({
 				}}
 			>
 				<Icon name="trash" className={small ? "size-3.5" : "size-4"} />
-				Remove
+				{!iconOnly && "Remove"}
 			</button>
 		);
 	}

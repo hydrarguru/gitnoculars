@@ -2,14 +2,17 @@ import { describe, expect, test } from "bun:test";
 import type { PreferenceStorage } from "../../src/mainview/preferences";
 import {
 	parseAutoFetch,
+	parseButtonStyle,
 	parseLastRepoId,
 	parseSortMode,
 	parseViewMode,
 	readAutoFetch,
+	readButtonStyle,
 	readLastRepoId,
 	readSortMode,
 	readViewMode,
 	writeAutoFetch,
+	writeButtonStyle,
 	writeLastRepoId,
 	writeSortMode,
 	writeViewMode,
@@ -180,5 +183,22 @@ describe("writes", () => {
 		expect(() => writeLastRepoId("repo-1", null)).not.toThrow();
 		expect(() => writeLastRepoId(null, null)).not.toThrow();
 		expect(() => writeAutoFetch(true, null)).not.toThrow();
+	});
+
+	test("unknown or missing button styles fall back to icon and text", () => {
+		expect(parseButtonStyle(null)).toBe("icon-text");
+		expect(parseButtonStyle("huge")).toBe("icon-text");
+	});
+
+	test("the icon-only button style round-trips through storage", () => {
+		const store = makeStorage();
+		writeButtonStyle("icon", store);
+		expect(readButtonStyle(store)).toBe("icon");
+		writeButtonStyle("icon-text", store);
+		expect(readButtonStyle(store)).toBe("icon-text");
+	});
+
+	test("button style writes to a broken storage do not throw", () => {
+		expect(() => writeButtonStyle("icon", brokenStorage())).not.toThrow();
 	});
 });

@@ -10,6 +10,7 @@ import type {
 	RepoStatus,
 	SubmoduleEntry,
 } from "../shared/types";
+import { ActionButton } from "./ActionButton";
 import { api } from "./api";
 import { CommitGraph } from "./CommitGraph";
 import { ConfirmButton } from "./ConfirmButton";
@@ -23,7 +24,9 @@ import {
 	relativeTime,
 } from "./format";
 import { Icon } from "./Icon";
+import { Menu } from "./Menu";
 import { RemoveButton } from "./RemoveButton";
+import { SettingsButton } from "./settings";
 import { Badge, Spinner } from "./StatusBadge";
 import {
 	NOTICE_ERROR,
@@ -630,10 +633,12 @@ export function RepoDetail({
 			<header className="sticky top-(--titlebar-inset) z-(--z-sticky) border-b border-rule bg-paper">
 				<div className="mx-auto max-w-(--container) px-6 py-3">
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-						<button type="button" className={SECONDARY_BUTTON} onClick={onBack}>
-							<Icon name="back" />
-							Back
-						</button>
+						<ActionButton
+							className={SECONDARY_BUTTON}
+							icon={<Icon name="back" />}
+							label="Back"
+							onClick={onBack}
+						/>
 						<div className="min-w-0 flex-1">
 							<div className="flex min-w-0 items-center gap-1.5">
 								<h1 className="truncate">{repo.name}</h1>
@@ -656,63 +661,68 @@ export function RepoDetail({
 						</div>
 						<div className="flex flex-wrap items-center gap-2">
 							<RemoveButton name={repo.name} onConfirm={() => void handleRemove()} />
-							<button
-								type="button"
+							<Menu
+								label="Open"
+								icon={<Icon name="external" />}
 								className={SECONDARY_BUTTON}
-								onClick={() => void handleOpenInEditor()}
-							>
-								<Icon name="editor" />
-								Open in editor
-							</button>
-							<button
-								type="button"
+								items={[
+									{
+										label: "Open in editor",
+										icon: <Icon name="editor" />,
+										onSelect: () => void handleOpenInEditor(),
+									},
+									{
+										label: "Reveal",
+										icon: <Icon name="reveal" />,
+										onSelect: () => void handleReveal(),
+									},
+									{
+										label: "Open remote",
+										icon: <Icon name="external" />,
+										onSelect: () => void handleOpenRemote(),
+									},
+								]}
+							/>
+							<ActionButton
 								className={SECONDARY_BUTTON}
-								onClick={() => void handleReveal()}
-							>
-								<Icon name="reveal" />
-								Reveal
-							</button>
-							<button
-								type="button"
-								className={SECONDARY_BUTTON}
-								onClick={() => void handleOpenRemote()}
-							>
-								<Icon name="external" />
-								Open remote
-							</button>
-							<button type="button" className={SECONDARY_BUTTON} onClick={() => void reload()}>
-								<Icon name="refresh" />
-								Refresh
-							</button>
-							<button
-								type="button"
-								className={SECONDARY_BUTTON}
-								disabled={pullRefusal !== null}
-								title={pullRefusal ?? pullConfirmLabel}
-								onClick={() => setPullDialogOpen(true)}
-							>
-								<Icon name="download" />
-								{pulling ? "Pulling…" : "Pull"}
-							</button>
-							<button
-								type="button"
-								className={SECONDARY_BUTTON}
-								disabled={pushRefusal !== null}
-								title={pushRefusal ?? `Push to ${pullTarget}`}
-								onClick={() => void handlePush()}
-							>
-								{pushing ? <Spinner label={`Pushing ${repo.name}`} /> : <Icon name="external" />}
-								{pushing ? "Pushing…" : "Push"}
-							</button>
-							<button
-								type="button"
+								icon={<Icon name="refresh" />}
+								label="Refresh"
+								onClick={() => void reload()}
+							/>
+							<Menu
+								label="Sync"
+								icon={
+									fetching || pulling || pushing ? (
+										<Spinner label={`Syncing ${repo.name}`} />
+									) : (
+										<Icon name="download" />
+									)
+								}
 								className={PRIMARY_BUTTON}
-								onClick={() => void handleFetch()}
-								disabled={fetching}
-							>
-								{fetching ? <Spinner label={`Fetching ${repo.name}`} /> : <Icon name="download" />}
-								{fetching ? "Fetching…" : "Fetch"}
-							</button>
+								items={[
+									{
+										label: fetching ? "Fetching…" : "Fetch",
+										icon: <Icon name="download" />,
+										disabled: fetching,
+										onSelect: () => void handleFetch(),
+									},
+									{
+										label: pulling ? "Pulling…" : "Pull",
+										icon: <Icon name="download" />,
+										disabled: pullRefusal !== null,
+										title: pullRefusal ?? pullConfirmLabel,
+										onSelect: () => setPullDialogOpen(true),
+									},
+									{
+										label: pushing ? "Pushing…" : "Push",
+										icon: <Icon name="external" />,
+										disabled: pushRefusal !== null,
+										title: pushRefusal ?? `Push to ${pullTarget}`,
+										onSelect: () => void handlePush(),
+									},
+								]}
+							/>
+							<SettingsButton />
 						</div>
 					</div>
 

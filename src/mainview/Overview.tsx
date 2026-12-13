@@ -27,18 +27,10 @@ import {
 	shouldPoll,
 	shouldRunOnFocus,
 } from "./polling";
-import {
-	readAutoFetch,
-	readLastRepoId,
-	readSortMode,
-	readViewMode,
-	writeAutoFetch,
-	writeLastRepoId,
-	writeSortMode,
-	writeViewMode,
-	type ViewMode,
-} from "./preferences";
+import { readLastRepoId, writeLastRepoId } from "./preferences";
 import { RemoveButton } from "./RemoveButton";
+import { ActionButton } from "./ActionButton";
+import { SettingsButton, useSettings } from "./settings";
 import { Badge, Spinner } from "./StatusBadge";
 import {
 	NOTICE_ERROR,
@@ -198,14 +190,12 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 	const [initialLoading, setInitialLoading] = useState(true);
 	const [adding, setAdding] = useState(false);
 	const [fetchingAll, setFetchingAll] = useState(false);
-	const [sortMode, setSortMode] = useState<SortMode>(readSortMode);
-	const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
+	const { sortMode, setSortMode, viewMode, setViewMode, autoFetch, setAutoFetch } = useSettings();
 	const [listError, setListError] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [fetchSummary, setFetchSummary] = useState<string | null>(null);
 	const [fetchProgress, setFetchProgress] = useState<Record<RepoId, FetchProgressState>>({});
 	const [fetchAllFinished, setFetchAllFinished] = useState(0);
-	const [autoFetch, setAutoFetch] = useState(readAutoFetch);
 
 	const reposRef = useRef<RepoRef[] | null>(null);
 	const rowTokens = useRef(new Map<RepoId, number>());
@@ -216,6 +206,10 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 	const fetchAllInFlight = useRef(false);
 	const fetchAllDoneIds = useRef(new Set<RepoId>());
 	const lastAutoFetchAt = useRef(autoFetch ? Date.now() : 0);
+
+	useEffect(() => {
+		lastAutoFetchAt.current = autoFetch ? Date.now() : 0;
+	}, [autoFetch]);
 	const windowFocused = useRef(document.hasFocus());
 	const windowHidden = useRef(document.visibilityState === "hidden");
 
@@ -513,22 +507,6 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 	});
 	const sortedRows = sortRepos(rows, sortMode);
 
-	function selectViewMode(mode: ViewMode) {
-		setViewMode(mode);
-		writeViewMode(mode);
-	}
-
-	function selectSortMode(mode: SortMode) {
-		setSortMode(mode);
-		writeSortMode(mode);
-	}
-
-	function selectAutoFetch(enabled: boolean) {
-		setAutoFetch(enabled);
-		writeAutoFetch(enabled);
-		lastAutoFetchAt.current = enabled ? Date.now() : 0;
-	}
-
 	return (
 		<div className="app-screen">
 			<header className="sticky top-(--titlebar-inset) z-(--z-sticky) border-b border-rule bg-paper">
@@ -547,7 +525,7 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 							Sort
 							<select
 								value={sortMode}
-								onChange={(event) => selectSortMode(event.target.value as SortMode)}
+								onChange={(event) => setSortMode(event.target.value as SortMode)}
 								className={SELECT_FIELD}
 							>
 								<option value="name">Name</option>
@@ -566,7 +544,7 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 									aria-pressed={viewMode === mode}
 									aria-label={`${mode === "list" ? "List" : "Grid"} view`}
 									title={`${mode === "list" ? "List" : "Grid"} view`}
-									onClick={() => selectViewMode(mode)}
+									onClick={() => setViewMode(mode)}
 									className={`inline-flex h-8 w-8 items-center justify-center rounded-[4px] transition-colors duration-(--dur-micro) ${
 										viewMode === mode
 											? "bg-paper text-accent shadow-(--shadow-card)"
@@ -581,47 +559,44 @@ export function Overview({ onOpenRepo, menuAction, onMenuActionHandled }: Overvi
 							<input
 								type="checkbox"
 								checked={autoFetch}
-								onChange={(event) => selectAutoFetch(event.target.checked)}
+								onChange={(event) => setAutoFetch(event.target.checked)}
 								className="size-4 accent-accent"
 							/>
 							Auto-fetch ({AUTO_FETCH_INTERVAL_MS / 60_000} min)
 						</label>
-						<button
-							type="button"
+						<ActionButton
 							className={SECONDARY_BUTTON}
+							icon={<Icon name="refresh" />}
+							label="Refresh"
 							onClick={() => void refreshAll()}
 							disabled={initialLoading}
-						>
-							<Icon name="refresh" />
-							Refresh
-						</button>
+						/>
 						{fetchingAll && (
 							<span role="status" className="text-sm text-muted tabular-nums">
 								{fetchAllFinished} of {repos?.length ?? 0} fetched
 							</span>
 						)}
-						<button
-							type="button"
+						<ActionButton
 							className={SECONDARY_BUTTON}
+							icon={
+								fetchingAll ? (
+									<Spinner label="Fetching all repositories" />
+								) : (
+									<Icon name="download" />
+								)
+							}
+							label={fetchingAll ? "Fetching…" : "Fetch all"}
 							onClick={() => void handleFetchAll()}
 							disabled={fetchingAll || repos === null}
-						>
-							{fetchingAll ? (
-								<Spinner label="Fetching all repositories" />
-							) : (
-								<Icon name="download" />
-							)}
-							{fetchingAll ? "Fetching…" : "Fetch all"}
-						</button>
-						<button
-							type="button"
+						/>
+						<ActionButton
 							className={PRIMARY_BUTTON}
+							icon={adding ? <Spinner label="Adding repository" /> : <Icon name="plus" />}
+							label="Add repo"
 							onClick={() => void handleAddRepo()}
 							disabled={adding}
-						>
-							{adding ? <Spinner label="Adding repository" /> : <Icon name="plus" />}
-							Add repo
-						</button>
+						/>
+						<SettingsButton />
 					</div>
 				</div>
 			</header>
