@@ -32,6 +32,7 @@ import {
 	fetchArgs,
 	pullArgs,
 	pushArgs,
+	stageAllArgs,
 	stageArgs,
 	stashPushArgs,
 	submoduleUpdateArgs,
@@ -698,6 +699,30 @@ export class GitnocularsService {
 				return fail(
 					"timeout",
 					`Staging ${entry.path} timed out after ${WRITE_TIMEOUTS.stage / 1000} s.`,
+				);
+			}
+			if (output.exitCode !== 0) {
+				return {
+					ok: false,
+					error: writeFailure(output.stdout, output.stderr, repo.path, "stage_failed"),
+				};
+			}
+			return { ok: true, value: undefined };
+		});
+	}
+
+	async stageAll(id: RepoId): Promise<Result<void>> {
+		return this.withWrite(id, async (repo, runner) => {
+			const status = await this.getStatus(id);
+			if (!status.ok) return status;
+			const conflicted = status.value.files.find((file) => file.kind === "conflicted");
+			if (conflicted) return conflictFailure(conflicted.path);
+
+			const output = await this.runWrite(repo, runner, "stage", stageAllArgs());
+			if (output.timedOut) {
+				return fail(
+					"timeout",
+					`Staging all files timed out after ${WRITE_TIMEOUTS.stage / 1000} s.`,
 				);
 			}
 			if (output.exitCode !== 0) {

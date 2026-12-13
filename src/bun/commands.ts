@@ -29,6 +29,10 @@ export function stageArgs(path: string): string[] {
 	return [...LITERAL_PATHSPECS, "add", "--", path];
 }
 
+export function stageAllArgs(): string[] {
+	return [...LITERAL_PATHSPECS, "add", "-A"];
+}
+
 export function unstageArgs(path: string): string[] {
 	return [...LITERAL_PATHSPECS, "restore", "--staged", "--", path];
 }

@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { Overview } from "./Overview";
 import { writeLastRepoId } from "./preferences";
 import { RepoDetail } from "./RepoDetail";
+import { SettingsProvider } from "./settings";
 import { Spinner } from "./StatusBadge";
 import { PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from "./ui";
 
@@ -159,42 +160,44 @@ function App() {
 	const showUpdate = updateVersion !== null && !updateDismissed;
 
 	return (
-		<div className="app-screen bg-paper text-ink">
-			<div className="titlebar-drag" aria-hidden="true" />
-			{showUpdate && (
-				<div role="status" className="border-b border-rule bg-accent-wash">
-					<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2 text-sm">
-						<Icon name="download" className="size-4 text-accent" />
-						<p className="min-w-0 flex-1">
-							Gitnoculars {updateVersion} is ready. Restart to finish updating.
-						</p>
-						{updateError !== null && (
-							<p role="alert" className="text-error">
-								{updateError}
+		<SettingsProvider>
+			<div className="app-screen bg-paper text-ink">
+				<div className="titlebar-drag" aria-hidden="true" />
+				{showUpdate && (
+					<div role="status" className="border-b border-rule bg-accent-wash">
+						<div className="mx-auto flex max-w-(--container) flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2 text-sm">
+							<Icon name="download" className="size-4 text-accent" />
+							<p className="min-w-0 flex-1">
+								Gitnoculars {updateVersion} is ready. Restart to finish updating.
 							</p>
-						)}
-						<button
-							type="button"
-							className={SMALL_BUTTON}
-							disabled={applyingUpdate}
-							onClick={() => void handleApplyUpdate()}
-						>
-							{applyingUpdate && <Spinner label="Restarting to update" />}
-							{applyingUpdate ? "Restarting…" : "Restart to update"}
-						</button>
-						<button
-							type="button"
-							className={QUIET_BUTTON}
-							disabled={applyingUpdate}
-							onClick={() => setUpdateDismissed(true)}
-						>
-							Later
-						</button>
+							{updateError !== null && (
+								<p role="alert" className="text-error">
+									{updateError}
+								</p>
+							)}
+							<button
+								type="button"
+								className={SMALL_BUTTON}
+								disabled={applyingUpdate}
+								onClick={() => void handleApplyUpdate()}
+							>
+								{applyingUpdate && <Spinner label="Restarting to update" />}
+								{applyingUpdate ? "Restarting…" : "Restart to update"}
+							</button>
+							<button
+								type="button"
+								className={QUIET_BUTTON}
+								disabled={applyingUpdate}
+								onClick={() => setUpdateDismissed(true)}
+							>
+								Later
+							</button>
+						</div>
 					</div>
-				</div>
-			)}
-			{content}
-		</div>
+				)}
+				{content}
+			</div>
+		</SettingsProvider>
 	);
 }
 

@@ -2,6 +2,7 @@ import type { RepoId } from "../shared/types";
 import type { SortMode } from "./format";
 
 export type ViewMode = "list" | "grid";
+export type ButtonStyle = "icon-text" | "icon";
 
 export interface PreferenceStorage {
 	getItem(key: string): string | null;
@@ -13,6 +14,7 @@ const VIEW_KEY = "gitnoculars.view";
 const SORT_KEY = "gitnoculars.sort";
 const LAST_REPO_KEY = "gitnoculars.lastRepo";
 const AUTO_FETCH_KEY = "gitnoculars.autoFetch";
+const BUTTON_STYLE_KEY = "gitnoculars.buttonStyle";
 
 export function parseViewMode(value: string | null): ViewMode {
 	return value === "grid" ? "grid" : "list";
@@ -24,6 +26,10 @@ export function parseSortMode(value: string | null): SortMode {
 
 export function parseLastRepoId(value: string | null): RepoId | null {
 	return value === null || value === "" ? null : value;
+}
+
+export function parseButtonStyle(value: string | null): ButtonStyle {
+	return value === "icon" ? "icon" : "icon-text";
 }
 
 export function parseAutoFetch(value: string | null): boolean {
@@ -112,4 +118,15 @@ export function writeLastRepoId(
 		return;
 	}
 	writeItem(store, LAST_REPO_KEY, id);
+}
+
+export function readButtonStyle(store: PreferenceStorage | null = defaultStorage()): ButtonStyle {
+	return parseButtonStyle(readItem(store, BUTTON_STYLE_KEY));
+}
+
+export function writeButtonStyle(
+	style: ButtonStyle,
+	store: PreferenceStorage | null = defaultStorage(),
+): void {
+	writeItem(store, BUTTON_STYLE_KEY, style);
 }

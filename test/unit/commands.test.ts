@@ -5,6 +5,7 @@ import {
 	fetchArgs,
 	pullArgs,
 	pushArgs,
+	stageAllArgs,
 	stageArgs,
 	stashPushArgs,
 	submoduleUpdateArgs,
@@ -58,6 +59,10 @@ describe("argument builders", () => {
 		expect(stageArgs("-n")).toEqual([...LITERAL, "add", "--", "-n"]);
 		expect(stageArgs("--force")).toEqual([...LITERAL, "add", "--", "--force"]);
 		expect(stageArgs("dir with spaces")).toEqual([...LITERAL, "add", "--", "dir with spaces"]);
+	});
+
+	test("stages everything with -A", () => {
+		expect(stageAllArgs()).toEqual([...LITERAL, "add", "-A"]);
 	});
 
 	test("unstages a path behind the -- separator", () => {
@@ -139,6 +144,7 @@ describe("write timeouts", () => {
 describe("guardrail invariant", () => {
 	const builds = [
 		() => stageArgs("--force"),
+		() => stageAllArgs(),
 		() => unstageArgs("--force"),
 		() => commitArgs("; rm -rf /"),
 		() => commitArgs("--amend"),

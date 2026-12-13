@@ -1258,6 +1258,39 @@ describe("write operations", () => {
 		});
 	});
 
+	describe("stageAll", () => {
+		test("stages modified and untracked files together", async () => {
+			const { repo, service, id } = await repoWithService();
+			await writeFile(join(repo, README), "changed\n");
+			await writeFile(join(repo, "new.txt"), "new\n");
+
+			const result = await service.stageAll(id);
+
+			expect(result).toEqual({ ok: true, value: undefined });
+			const staged = (await git(repo, ["diff", "--cached", "--name-only"])).trim().split("\n");
+			expect(staged.sort()).toEqual([README, "new.txt"].sort());
+		});
+
+		test("refuses while a file is conflicted", async () => {
+			const { repo, service, id } = await repoWithService();
+			await git(repo, ["checkout", "-q", "-b", "side"]);
+			await writeFile(join(repo, README), "side\n");
+			await git(repo, ["commit", "-qam", "side"]);
+			await git(repo, ["checkout", "-q", "main"]);
+			await writeFile(join(repo, README), "main\n");
+			await git(repo, ["commit", "-qam", "main"]);
+			await git(repo, ["merge", "side"]).catch(() => "");
+			await writeFile(join(repo, "new.txt"), "new\n");
+
+			const result = await service.stageAll(id);
+
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.code).toBe("dirty_tree");
+			expect((await git(repo, ["ls-files", "--stage", "new.txt"])).trim()).toBe("");
+		});
+	});
+
 	describe("unstageFile", () => {
 		test("returns a staged file to the working tree", async () => {
 			const { repo, service, id } = await repoWithService();

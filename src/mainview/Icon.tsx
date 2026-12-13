@@ -14,6 +14,8 @@ const PATHS = {
 	editor: "M5 5L2.5 8L5 11M11 5l2.5 3L11 11M9 3L7 13",
 	reveal:
 		"M2 5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM8 7v4M6 9l2 2 2-2",
+	chevron: "M4 6l4 4 4-4",
+	settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M5 9.5v3",
 } as const;
 
 export type IconName = keyof typeof PATHS;
