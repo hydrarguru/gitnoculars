@@ -131,6 +131,7 @@ export function createAppRpc({ service, environment }: RpcContext) {
 				listBranches: ({ id }) => service.listBranches(id),
 				getSubmodules: ({ id }) => service.getSubmodules(id),
 				stageFile: ({ id, path }) => service.stageFile(id, path),
+				stageAll: ({ id }) => service.stageAll(id),
 				unstageFile: ({ id, path }) => service.unstageFile(id, path),
 				commitStaged: ({ id, message }) => service.commitStaged(id, message),
 				pullRepo: ({ id }) => service.pullRepo(id),

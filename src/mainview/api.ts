@@ -94,6 +94,7 @@ export const api = {
 		rpc.requestProxy.getSubmodules({ id }),
 	stageFile: (id: RepoId, path: string): Promise<Result<void>> =>
 		rpc.requestProxy.stageFile({ id, path }),
+	stageAll: (id: RepoId): Promise<Result<void>> => rpc.requestProxy.stageAll({ id }),
 	unstageFile: (id: RepoId, path: string): Promise<Result<void>> =>
 		rpc.requestProxy.unstageFile({ id, path }),
 	commitStaged: (id: RepoId, message: string): Promise<Result<CommitResult>> =>

@@ -103,6 +103,7 @@ export function RepoDetail({
 	const [committing, setCommitting] = useState(false);
 	const [pulling, setPulling] = useState(false);
 	const [pullDialogOpen, setPullDialogOpen] = useState(false);
+	const [stagingAll, setStagingAll] = useState(false);
 	const [pushing, setPushing] = useState(false);
 	const [stashing, setStashing] = useState(false);
 	const [updatingSubmodules, setUpdatingSubmodules] = useState(false);
@@ -404,6 +405,20 @@ export function RepoDetail({
 			? await api.unstageFile(repo.id, file.path)
 			: await api.stageFile(repo.id, file.path);
 		setBusyPath(null);
+
+		if (!result.ok) {
+			setActionError(result.error.message);
+			return;
+		}
+
+		await reload();
+	}
+
+	async function handleStageAll() {
+		beginAction();
+		setStagingAll(true);
+		const result = await api.stageAll(repo.id);
+		setStagingAll(false);
 
 		if (!result.ok) {
 			setActionError(result.error.message);
@@ -858,6 +873,19 @@ export function RepoDetail({
 									<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
 										<h2>Changed files</h2>
 										<div className="flex items-center gap-2">
+											{files.some(
+												(file) => !fileHasStagedChanges(file) || file.workingStatus !== ".",
+											) && (
+												<button
+													type="button"
+													className={SMALL_BUTTON}
+													disabled={stagingAll || busyPath !== null}
+													onClick={() => void handleStageAll()}
+												>
+													{stagingAll && <Spinner label="Staging all files" />}
+													{stagingAll ? "Staging…" : "Stage all"}
+												</button>
+											)}
 											{trackedChanges > 0 && (
 												<ConfirmButton
 													small

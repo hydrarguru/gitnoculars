@@ -221,6 +221,7 @@ export interface AppRPC {
 				params: { id: RepoId; path: string };
 				response: Result<void>;
 			};
+			stageAll: { params: { id: RepoId }; response: Result<void> };
 			unstageFile: {
 				params: { id: RepoId; path: string };
 				response: Result<void>;
