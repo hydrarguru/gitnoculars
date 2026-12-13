@@ -13,6 +13,7 @@ import type {
 import { api } from "./api";
 import { CommitGraph } from "./CommitGraph";
 import { ConfirmButton } from "./ConfirmButton";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { DiffView, type DiffState } from "./DiffView";
 import {
 	aheadBehindLabel,
@@ -33,11 +34,13 @@ import {
 	syncTone,
 } from "./ui";
 
-const DIFF_TABS: { mode: DiffMode; label: string }[] = [
-	{ mode: "working", label: "Working" },
-	{ mode: "staged", label: "Staged" },
-	{ mode: "incoming", label: "Incoming" },
-	{ mode: "outgoing", label: "Outgoing" },
+type ViewTab = "changes" | "history" | "submodules";
+
+const DIFF_TABS: { mode: DiffMode; label: string; tab: ViewTab }[] = [
+	{ mode: "working", label: "Working", tab: "changes" },
+	{ mode: "staged", label: "Staged", tab: "changes" },
+	{ mode: "incoming", label: "Incoming", tab: "history" },
+	{ mode: "outgoing", label: "Outgoing", tab: "history" },
 ];
 
 const FILE_LETTER_CLASSES: Record<ChangedFile["kind"], string> = {
@@ -96,9 +99,11 @@ export function RepoDetail({
 	const [commitMessage, setCommitMessage] = useState("");
 	const [committing, setCommitting] = useState(false);
 	const [pulling, setPulling] = useState(false);
+	const [pullDialogOpen, setPullDialogOpen] = useState(false);
 	const [pushing, setPushing] = useState(false);
 	const [stashing, setStashing] = useState(false);
 	const [updatingSubmodules, setUpdatingSubmodules] = useState(false);
+	const [tab, setTab] = useState<ViewTab>("changes");
 	const [diffMode, setDiffMode] = useState<DiffMode>("working");
 	const [diffs, setDiffs] = useState<Partial<Record<DiffMode, DiffState>>>({});
 	const [untrackedDiff, setUntrackedDiff] = useState<{ path: string; state: DiffState } | null>(
@@ -424,6 +429,7 @@ export function RepoDetail({
 	}
 
 	async function handlePull() {
+		setPullDialogOpen(false);
 		if (pullRefusal !== null) return;
 
 		beginAction();
@@ -599,6 +605,25 @@ export function RepoDetail({
 
 	const files = status?.files ?? [];
 	const showSubmodules = submodulesError !== null || (submodules !== null && submodules.length > 0);
+	const activeTab: ViewTab = tab === "submodules" && !showSubmodules ? "changes" : tab;
+	const viewTabs: { id: ViewTab; label: string; count: number | null }[] = [
+		{ id: "changes", label: "Changes", count: status === null ? null : files.length },
+		{ id: "history", label: "History", count: null },
+		...(showSubmodules
+			? [{ id: "submodules" as const, label: "Submodules", count: submodules?.length ?? 0 }]
+			: []),
+	];
+
+	function switchTab(next: ViewTab) {
+		setTab(next);
+		if (next === "submodules") return;
+		const modes = DIFF_TABS.filter((entry) => entry.tab === next).map((entry) => entry.mode);
+		if (next === "changes") {
+			selectDiffMode(modes.includes(diffMode) ? diffMode : "working");
+		} else if (selectedCommit === null && !modes.includes(diffMode)) {
+			selectDiffMode("incoming");
+		}
+	}
 
 	return (
 		<div className="app-screen">
@@ -659,14 +684,16 @@ export function RepoDetail({
 								<Icon name="refresh" />
 								Refresh
 							</button>
-							<ConfirmButton
-								label={pulling ? "Pulling…" : "Pull"}
-								confirmLabel={pullConfirmLabel}
-								icon="download"
-								title={pullRefusal ?? pullConfirmLabel}
+							<button
+								type="button"
+								className={SECONDARY_BUTTON}
 								disabled={pullRefusal !== null}
-								onConfirm={() => void handlePull()}
-							/>
+								title={pullRefusal ?? pullConfirmLabel}
+								onClick={() => setPullDialogOpen(true)}
+							>
+								<Icon name="download" />
+								{pulling ? "Pulling…" : "Pull"}
+							</button>
 							<button
 								type="button"
 								className={SECONDARY_BUTTON}
@@ -786,145 +813,180 @@ export function RepoDetail({
 					</p>
 				)}
 
-				<div className="grid gap-6 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
-					<div className="min-w-0 space-y-6 self-start">
-						<section className="min-w-0">
-							<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
-								<h2>Changed files</h2>
-								<div className="flex items-center gap-2">
-									{trackedChanges > 0 && (
-										<ConfirmButton
-											small
-											label={stashing ? "Stashing…" : "Stash changes"}
-											confirmLabel={`Stash ${trackedChanges} file${trackedChanges === 1 ? "" : "s"}`}
-											title={STASH_TITLE}
-											disabled={stashing}
-											onConfirm={() => void handleStash()}
-										/>
-									)}
-									<span className="text-sm text-muted tabular-nums">
-										{statusLoading && status === null ? "" : files.length}
-									</span>
-								</div>
-							</div>
-
-							{statusError !== null ? (
-								<p role="alert" className={NOTICE_ERROR}>
-									{statusError}
-								</p>
-							) : statusLoading && status === null ? (
-								<div className="flex items-center gap-2 py-2 text-sm text-muted">
-									<Spinner label="Loading changed files" />
-									Loading…
-								</div>
-							) : files.length === 0 ? (
-								<p className="py-6 text-sm text-muted">No changes</p>
-							) : (
-								<ul>
-									{files.map((file) => {
-										const stageBusy = busyPath === file.path;
-										const stageLabel = fileHasStagedChanges(file) ? "Unstage" : "Stage";
-										const stageBusyLabel = fileHasStagedChanges(file) ? "Unstaging" : "Staging";
-
-										return (
-											<li
-												key={`${file.origPath ?? ""}:${file.path}`}
-												className="flex items-start gap-3 border-b border-rule px-1 py-2"
-											>
-												<span
-													aria-hidden="true"
-													className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
-												>
-													{fileStatusLetter(file)}
-												</span>
-												{file.kind === "untracked" ? (
-													<button
-														type="button"
-														aria-label={`View diff for ${filePathLabel(file)}`}
-														aria-pressed={untrackedDiff?.path === file.path}
-														title={filePathLabel(file)}
-														onClick={() => {
-															commitDiffToken.current += 1;
-															setSelectedCommit(null);
-															setCommitDiff(undefined);
-															setDiffMode("working");
-															void loadUntrackedDiff(file.path);
-														}}
-														className={`min-w-0 flex-1 rounded-input text-left font-outlier text-xs break-all underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent ${
-															untrackedDiff?.path === file.path ? "text-accent" : "text-ink-2"
-														}`}
-													>
-														{filePathLabel(file)}
-													</button>
-												) : (
-													<span
-														className="min-w-0 flex-1 font-outlier text-xs break-all text-ink-2"
-														title={filePathLabel(file)}
-													>
-														{filePathLabel(file)}
-													</span>
-												)}
-												{file.kind !== "conflicted" && (
-													<button
-														type="button"
-														className={`${SMALL_BUTTON} shrink-0`}
-														aria-label={`${stageLabel} ${filePathLabel(file)}`}
-														title={
-															busyPath === null
-																? undefined
-																: "Wait for the current file operation to finish."
-														}
-														disabled={busyPath !== null}
-														onClick={() => void handleStageToggle(file)}
-													>
-														{stageBusy && (
-															<Spinner label={`${stageBusyLabel} ${filePathLabel(file)}`} />
-														)}
-														{stageBusy ? `${stageBusyLabel}…` : stageLabel}
-													</button>
-												)}
-											</li>
-										);
-									})}
-								</ul>
+				<div
+					role="tablist"
+					aria-label="Repository view"
+					className="mb-4 flex flex-wrap gap-1 border-b border-rule-2"
+				>
+					{viewTabs.map((entry) => (
+						<button
+							key={entry.id}
+							type="button"
+							role="tab"
+							aria-selected={entry.id === activeTab}
+							onClick={() => switchTab(entry.id)}
+							className={`-mb-px h-10 border-b-2 px-4 font-display text-sm font-medium transition-colors duration-(--dur-micro) ${entry.id === activeTab ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`}
+						>
+							{entry.label}
+							{entry.count !== null && (
+								<span className="ml-2 text-xs text-muted tabular-nums">{entry.count}</span>
 							)}
-						</section>
+						</button>
+					))}
+				</div>
+				<div
+					className={
+						activeTab === "submodules"
+							? ""
+							: "grid gap-6 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]"
+					}
+				>
+					<div className="min-w-0 space-y-6 self-start">
+						{activeTab === "changes" && (
+							<>
+								<section className="min-w-0">
+									<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
+										<h2>Changed files</h2>
+										<div className="flex items-center gap-2">
+											{trackedChanges > 0 && (
+												<ConfirmButton
+													small
+													label={stashing ? "Stashing…" : "Stash changes"}
+													confirmLabel={`Stash ${trackedChanges} file${trackedChanges === 1 ? "" : "s"}`}
+													title={STASH_TITLE}
+													disabled={stashing}
+													onConfirm={() => void handleStash()}
+												/>
+											)}
+											<span className="text-sm text-muted tabular-nums">
+												{statusLoading && status === null ? "" : files.length}
+											</span>
+										</div>
+									</div>
 
-						<section aria-labelledby="commit-heading" className="min-w-0">
-							<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
-								<h2 id="commit-heading">Commit</h2>
-								<span className="text-sm text-muted tabular-nums">{stagedCount} staged</span>
-							</div>
-							<label
-								htmlFor="commit-message"
-								className="mb-1 block font-display text-xs text-muted"
-							>
-								Message
-							</label>
-							<textarea
-								id="commit-message"
-								value={commitMessage}
-								maxLength={COMMIT_MESSAGE_MAX_LENGTH}
-								rows={3}
-								onChange={(event) => setCommitMessage(event.target.value)}
-								className="block w-full resize-y rounded-input border border-rule-2 bg-paper px-2 py-1.5 font-outlier text-sm text-ink"
-							/>
-							<p className="mt-1 text-xs text-muted">
-								Your configured git commit hooks run when you commit.
-							</p>
-							<button
-								type="button"
-								className={`${PRIMARY_BUTTON} mt-2`}
-								disabled={commitRefusal !== null}
-								title={commitRefusal ?? "Commit the staged changes"}
-								onClick={() => void handleCommit()}
-							>
-								{committing ? <Spinner label="Committing staged changes" /> : <Icon name="plus" />}
-								{committing ? "Committing…" : "Commit staged changes"}
-							</button>
-						</section>
+									{statusError !== null ? (
+										<p role="alert" className={NOTICE_ERROR}>
+											{statusError}
+										</p>
+									) : statusLoading && status === null ? (
+										<div className="flex items-center gap-2 py-2 text-sm text-muted">
+											<Spinner label="Loading changed files" />
+											Loading…
+										</div>
+									) : files.length === 0 ? (
+										<p className="py-6 text-sm text-muted">No changes</p>
+									) : (
+										<ul>
+											{files.map((file) => {
+												const stageBusy = busyPath === file.path;
+												const stageLabel = fileHasStagedChanges(file) ? "Unstage" : "Stage";
+												const stageBusyLabel = fileHasStagedChanges(file) ? "Unstaging" : "Staging";
 
-						{showSubmodules && (
+												return (
+													<li
+														key={`${file.origPath ?? ""}:${file.path}`}
+														className="flex items-start gap-3 border-b border-rule px-1 py-2"
+													>
+														<span
+															aria-hidden="true"
+															className={`w-4 shrink-0 text-center font-outlier text-xs font-semibold ${FILE_LETTER_CLASSES[file.kind]}`}
+														>
+															{fileStatusLetter(file)}
+														</span>
+														{file.kind === "untracked" ? (
+															<button
+																type="button"
+																aria-label={`View diff for ${filePathLabel(file)}`}
+																aria-pressed={untrackedDiff?.path === file.path}
+																title={filePathLabel(file)}
+																onClick={() => {
+																	commitDiffToken.current += 1;
+																	setSelectedCommit(null);
+																	setCommitDiff(undefined);
+																	setDiffMode("working");
+																	void loadUntrackedDiff(file.path);
+																}}
+																className={`min-w-0 flex-1 rounded-input text-left font-outlier text-xs break-all underline decoration-dotted decoration-rule-2 underline-offset-2 transition-colors duration-(--dur-micro) hover:text-accent hover:decoration-accent ${
+																	untrackedDiff?.path === file.path ? "text-accent" : "text-ink-2"
+																}`}
+															>
+																{filePathLabel(file)}
+															</button>
+														) : (
+															<span
+																className="min-w-0 flex-1 font-outlier text-xs break-all text-ink-2"
+																title={filePathLabel(file)}
+															>
+																{filePathLabel(file)}
+															</span>
+														)}
+														{file.kind !== "conflicted" && (
+															<button
+																type="button"
+																className={`${SMALL_BUTTON} shrink-0`}
+																aria-label={`${stageLabel} ${filePathLabel(file)}`}
+																title={
+																	busyPath === null
+																		? undefined
+																		: "Wait for the current file operation to finish."
+																}
+																disabled={busyPath !== null}
+																onClick={() => void handleStageToggle(file)}
+															>
+																{stageBusy && (
+																	<Spinner label={`${stageBusyLabel} ${filePathLabel(file)}`} />
+																)}
+																{stageBusy ? `${stageBusyLabel}…` : stageLabel}
+															</button>
+														)}
+													</li>
+												);
+											})}
+										</ul>
+									)}
+								</section>
+
+								<section aria-labelledby="commit-heading" className="min-w-0">
+									<div className="mb-2 flex items-baseline justify-between border-b border-rule-2 pb-2">
+										<h2 id="commit-heading">Commit</h2>
+										<span className="text-sm text-muted tabular-nums">{stagedCount} staged</span>
+									</div>
+									<label
+										htmlFor="commit-message"
+										className="mb-1 block font-display text-xs text-muted"
+									>
+										Message
+									</label>
+									<textarea
+										id="commit-message"
+										value={commitMessage}
+										maxLength={COMMIT_MESSAGE_MAX_LENGTH}
+										rows={3}
+										onChange={(event) => setCommitMessage(event.target.value)}
+										className="block w-full resize-y rounded-input border border-rule-2 bg-paper px-2 py-1.5 font-outlier text-sm text-ink"
+									/>
+									<p className="mt-1 text-xs text-muted">
+										Your configured git commit hooks run when you commit.
+									</p>
+									<button
+										type="button"
+										className={`${PRIMARY_BUTTON} mt-2`}
+										disabled={commitRefusal !== null}
+										title={commitRefusal ?? "Commit the staged changes"}
+										onClick={() => void handleCommit()}
+									>
+										{committing ? (
+											<Spinner label="Committing staged changes" />
+										) : (
+											<Icon name="plus" />
+										)}
+										{committing ? "Committing…" : "Commit staged changes"}
+									</button>
+								</section>
+							</>
+						)}
+
+						{activeTab === "submodules" && showSubmodules && (
 							<section aria-labelledby="submodules-heading" className="min-w-0">
 								<div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-rule-2 pb-2">
 									<h2 id="submodules-heading">Submodules</h2>
@@ -996,153 +1058,167 @@ export function RepoDetail({
 							</section>
 						)}
 
-						<section aria-labelledby="commits-heading">
-							<div className="mb-2 border-b border-rule-2 pb-2">
-								<div className="flex items-baseline justify-between gap-3">
-									<h2 id="commits-heading">Commits</h2>
-									<div className="flex items-center gap-2">
-										{commitsLoading && <Spinner label="Loading commit graph" />}
-										{commits.length > 0 && (
-											<span className="text-sm text-muted tabular-nums">
-												{commits.length}
-												{hasMoreCommits ? "+" : ""}
-											</span>
-										)}
-									</div>
-								</div>
-								<div
-									role="group"
-									aria-label="Commit scope"
-									className="mt-2 inline-flex rounded-input border border-rule-2 bg-paper-2 p-0.5"
-								>
-									{COMMIT_SCOPES.map((scope) => {
-										const active = scope.all === allBranches;
-										return (
-											<button
-												key={scope.label}
-												type="button"
-												aria-pressed={active}
-												onClick={() => setAllBranches(scope.all)}
-												className={`h-6 rounded-input px-2 font-display text-xs font-medium transition-colors duration-(--dur-micro) ${
-													active
-														? "bg-paper text-ink shadow-(--shadow-card)"
-														: "text-muted hover:text-ink"
-												}`}
-											>
-												{scope.label}
-											</button>
-										);
-									})}
-								</div>
-							</div>
-
-							{commitsError !== null && (
-								<p role="alert" className={`mb-3 ${NOTICE_ERROR}`}>
-									{commitsError}
-								</p>
-							)}
-
-							{commits.length === 0 ? (
-								commitsLoading ? (
-									<div className="flex items-center gap-2 py-3 text-sm text-muted">
-										<Spinner label="Loading commit graph" />
-										Loading commits…
-									</div>
-								) : (
-									<p className="py-4 text-sm text-muted">No commits to show.</p>
-								)
-							) : (
-								<>
-									<CommitGraph
-										commits={commits}
-										selectedHash={selectedCommit?.hash ?? null}
-										onSelect={(commit) => void selectCommit(commit)}
-									/>
-									{hasMoreCommits && (
-										<div className="mt-3">
-											<button
-												type="button"
-												className={SMALL_BUTTON}
-												disabled={loadingMoreCommits || commitsLoading}
-												onClick={() => void loadMoreCommits()}
-											>
-												{loadingMoreCommits && <Spinner label="Loading more commits" />}
-												{loadingMoreCommits ? "Loading…" : "Load more commits"}
-											</button>
+						{activeTab === "history" && (
+							<section aria-labelledby="commits-heading">
+								<div className="mb-2 border-b border-rule-2 pb-2">
+									<div className="flex items-baseline justify-between gap-3">
+										<h2 id="commits-heading">Commits</h2>
+										<div className="flex items-center gap-2">
+											{commitsLoading && <Spinner label="Loading commit graph" />}
+											{commits.length > 0 && (
+												<span className="text-sm text-muted tabular-nums">
+													{commits.length}
+													{hasMoreCommits ? "+" : ""}
+												</span>
+											)}
 										</div>
-									)}
-								</>
-							)}
-						</section>
+									</div>
+									<div
+										role="group"
+										aria-label="Commit scope"
+										className="mt-2 inline-flex rounded-input border border-rule-2 bg-paper-2 p-0.5"
+									>
+										{COMMIT_SCOPES.map((scope) => {
+											const active = scope.all === allBranches;
+											return (
+												<button
+													key={scope.label}
+													type="button"
+													aria-pressed={active}
+													onClick={() => setAllBranches(scope.all)}
+													className={`h-6 rounded-input px-2 font-display text-xs font-medium transition-colors duration-(--dur-micro) ${
+														active
+															? "bg-paper text-ink shadow-(--shadow-card)"
+															: "text-muted hover:text-ink"
+													}`}
+												>
+													{scope.label}
+												</button>
+											);
+										})}
+									</div>
+								</div>
+
+								{commitsError !== null && (
+									<p role="alert" className={`mb-3 ${NOTICE_ERROR}`}>
+										{commitsError}
+									</p>
+								)}
+
+								{commits.length === 0 ? (
+									commitsLoading ? (
+										<div className="flex items-center gap-2 py-3 text-sm text-muted">
+											<Spinner label="Loading commit graph" />
+											Loading commits…
+										</div>
+									) : (
+										<p className="py-4 text-sm text-muted">No commits to show.</p>
+									)
+								) : (
+									<>
+										<CommitGraph
+											commits={commits}
+											selectedHash={selectedCommit?.hash ?? null}
+											onSelect={(commit) => void selectCommit(commit)}
+										/>
+										{hasMoreCommits && (
+											<div className="mt-3">
+												<button
+													type="button"
+													className={SMALL_BUTTON}
+													disabled={loadingMoreCommits || commitsLoading}
+													onClick={() => void loadMoreCommits()}
+												>
+													{loadingMoreCommits && <Spinner label="Loading more commits" />}
+													{loadingMoreCommits ? "Loading…" : "Load more commits"}
+												</button>
+											</div>
+										)}
+									</>
+								)}
+							</section>
+						)}
 					</div>
 
-					<section className="min-w-0" aria-label="Diff">
-						<div
-							role="group"
-							aria-label="Diff mode"
-							className="mb-3 flex flex-wrap gap-1 border-b border-rule-2"
-						>
-							{DIFF_TABS.map((tab) => {
-								const active = selectedCommit === null && tab.mode === diffMode;
-								return (
-									<button
-										key={tab.mode}
-										type="button"
-										aria-pressed={active}
-										onClick={() => selectDiffMode(tab.mode)}
-										className={`-mb-px h-9 border-b-2 px-3 font-display text-sm font-medium transition-colors duration-(--dur-micro) ${
-											active
-												? "border-accent text-ink"
-												: "border-transparent text-muted hover:text-ink"
-										}`}
-									>
-										{tab.label}
-									</button>
-								);
-							})}
-						</div>
-
-						{selectedCommit !== null && (
-							<div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-input border border-rule-2 bg-paper-2 px-3 py-2">
-								<div className="min-w-0 flex-1">
-									<p className="flex min-w-0 items-baseline gap-2">
-										<span className="shrink-0 font-outlier text-xs text-muted">
-											{selectedCommit.shortHash}
-										</span>
-										<span className="min-w-0 truncate text-sm text-ink-2">
-											{selectedCommit.subject}
-										</span>
-									</p>
-									<p className="truncate text-xs text-muted">
-										{selectedCommit.author} · {relativeTime(selectedCommit.committedAt)}
-									</p>
-								</div>
-								<button
-									type="button"
-									className={SMALL_BUTTON}
-									aria-label={`Open commit ${selectedCommit.shortHash} in your browser`}
-									onClick={() => void handleOpenCommit(selectedCommit.hash)}
-								>
-									<Icon name="external" />
-									Open on web
-								</button>
+					{activeTab !== "submodules" && (
+						<section className="min-w-0" aria-label="Diff">
+							<div
+								role="group"
+								aria-label="Diff mode"
+								className="mb-3 inline-flex rounded-input border border-rule-2 bg-paper-2 p-0.5"
+							>
+								{DIFF_TABS.filter((tab) => tab.tab === activeTab).map((tab) => {
+									const active = selectedCommit === null && tab.mode === diffMode;
+									return (
+										<button
+											key={tab.mode}
+											type="button"
+											aria-pressed={active}
+											onClick={() => selectDiffMode(tab.mode)}
+											className={`h-6 rounded-input px-2 font-display text-xs font-medium transition-colors duration-(--dur-micro) ${
+												active
+													? "bg-paper text-ink shadow-(--shadow-card)"
+													: "text-muted hover:text-ink"
+											}`}
+										>
+											{tab.label}
+										</button>
+									);
+								})}
 							</div>
-						)}
 
-						<div className="min-w-0 overflow-x-auto">
-							<DiffView
-								state={
-									selectedCommit !== null
-										? commitDiff
-										: untrackedDiff !== null
-											? untrackedDiff.state
-											: diffs[diffMode]
-								}
-							/>
-						</div>
-					</section>
+							{selectedCommit !== null && (
+								<div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-input border border-rule-2 bg-paper-2 px-3 py-2">
+									<div className="min-w-0 flex-1">
+										<p className="flex min-w-0 items-baseline gap-2">
+											<span className="shrink-0 font-outlier text-xs text-muted">
+												{selectedCommit.shortHash}
+											</span>
+											<span className="min-w-0 truncate text-sm text-ink-2">
+												{selectedCommit.subject}
+											</span>
+										</p>
+										<p className="truncate text-xs text-muted">
+											{selectedCommit.author} · {relativeTime(selectedCommit.committedAt)}
+										</p>
+									</div>
+									<button
+										type="button"
+										className={SMALL_BUTTON}
+										aria-label={`Open commit ${selectedCommit.shortHash} in your browser`}
+										onClick={() => void handleOpenCommit(selectedCommit.hash)}
+									>
+										<Icon name="external" />
+										Open on web
+									</button>
+								</div>
+							)}
+
+							<div className="min-w-0 overflow-x-auto">
+								<DiffView
+									state={
+										selectedCommit !== null
+											? commitDiff
+											: untrackedDiff !== null
+												? untrackedDiff.state
+												: diffs[diffMode]
+									}
+								/>
+							</div>
+						</section>
+					)}
 				</div>
 			</main>
+
+			<ConfirmDialog
+				open={pullDialogOpen}
+				title={pullConfirmLabel}
+				confirmLabel="Pull"
+				onConfirm={() => void handlePull()}
+				onCancel={() => setPullDialogOpen(false)}
+			>
+				Fast-forwards your current branch from {pullTarget}. Nothing is merged or rewritten.
+			</ConfirmDialog>
 		</div>
 	);
 }
